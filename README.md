@@ -1,5 +1,9 @@
 # AgentLens collector
 
+> This is the open-source AgentLens collector. Binaries, checksums and the install scripts are
+> published as [Releases](../../releases) of this repository. The code is developed in the AgentLens
+> monorepo and mirrored here automatically; issues and pull requests are welcome.
+
 `agentlens` is a small open-source (MIT) command-line tool that finds the AI coding agents on a
 machine, the MCP servers connected to them, and risky settings such as plain-text secrets or
 auto-approve modes.
@@ -24,13 +28,13 @@ Nothing was uploaded. Run `agentlens scan --dry-run` to see what an upload would
 macOS and Linux:
 
 ```
-curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/<owner>/agentlens-cli/releases/latest/download/install.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```
-irm https://github.com/<owner>/<repo>/releases/latest/download/install.ps1 | iex
+irm https://github.com/<owner>/agentlens-cli/releases/latest/download/install.ps1 | iex
 ```
 
 Both scripts download the archive for your platform and check its SHA-256 against the release's
@@ -200,8 +204,10 @@ cargo deny --workspace --config deny.toml check licenses sources bans
   host OS.
 - `tests/fixtures/rules/cases.toml` is the rule table. Every rule needs at least one positive and
   one negative case, and the test fails otherwise.
-- The snapshot schema lives in [`../packages/schema/snapshot.v1.schema.json`](../packages/schema/snapshot.v1.schema.json).
+- The snapshot schema lives in [`schema/snapshot.v1.schema.json`](schema/snapshot.v1.schema.json).
   Every fixture snapshot is validated against it.
+  [`schema/hosting-providers.json`](schema/hosting-providers.json) must match `registry.toml`,
+  and a test enforces that.
 
 ## License
 

@@ -1,6 +1,6 @@
 # AgentLens collector installer for Windows (PowerShell 5.1+).
 #
-#   irm https://<domain>/install.ps1 | iex
+#   irm https://github.com/<owner>/agentlens-cli/releases/latest/download/install.ps1 | iex
 #
 # Downloads the release archive, verifies its SHA-256 against the release's SHA256SUMS, installs
 # agentlens.exe into %LOCALAPPDATA%\Programs\agentlens and adds that folder to the user PATH.
@@ -9,7 +9,8 @@
 # Environment variables:
 #   AGENTLENS_VERSION         release tag to install, e.g. v0.1.0 (default: latest)
 #   AGENTLENS_INSTALL_DIR     install folder (default: %LOCALAPPDATA%\Programs\agentlens)
-#   AGENTLENS_REPO            GitHub owner/name to download from (filled in for release copies)
+#   AGENTLENS_REPO            GitHub owner/name of the public CLI repo (filled in for release
+#                             copies: <owner>/agentlens-cli)
 #   AGENTLENS_DOWNLOAD_BASE   alternative base URL or local folder with the archives and SHA256SUMS
 #   AGENTLENS_NO_MODIFY_PATH  set to 1 to leave the user PATH unchanged
 

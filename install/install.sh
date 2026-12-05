@@ -1,7 +1,7 @@
 #!/bin/sh
 # AgentLens collector installer for macOS and Linux.
 #
-#   curl -fsSL https://<domain>/install.sh | sh
+#   curl -fsSL https://github.com/<owner>/agentlens-cli/releases/latest/download/install.sh | sh
 #
 # Downloads the release archive for this OS/CPU, verifies its SHA-256 against the release's
 # SHA256SUMS, and installs `agentlens` into ~/.local/bin. No sudo, no other changes.
@@ -9,7 +9,8 @@
 # Environment variables:
 #   AGENTLENS_VERSION        release tag to install, e.g. v0.1.0 (default: latest)
 #   AGENTLENS_INSTALL_DIR    where to put the binary (default: ~/.local/bin)
-#   AGENTLENS_REPO           GitHub owner/name to download from (filled in for release copies)
+#   AGENTLENS_REPO           GitHub owner/name of the public CLI repo (filled in for release copies:
+#                            <owner>/agentlens-cli)
 #   AGENTLENS_DOWNLOAD_BASE  alternative base URL or local directory holding the archives
 #                            and SHA256SUMS (mirrors, testing)
 #
