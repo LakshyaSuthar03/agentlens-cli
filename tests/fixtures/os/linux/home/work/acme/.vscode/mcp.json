@@ -1,0 +1,7 @@
+{
+  // VS Code editor format with inputs
+  "inputs": [{ "type": "promptString", "id": "gh-token", "description": "GitHub token", "password": true }],
+  "servers": {
+    "github": { "command": "docker", "args": ["run", "-i", "--rm", "-e", "GITHUB_TOKEN", "ghcr.io/github/github-mcp-server"], "env": { "GITHUB_TOKEN": "${input:gh-token}" } },
+  },
+}

@@ -1,0 +1,6 @@
+{ "mcpServers": {
+  "notion": { "type": "http", "url": "https://mcp.notion.com/mcp" },
+  "cf": { "type": "sse", "url": "https://docs.mcp.cloudflare.com/sse" },
+  "local": { "type": "http", "url": "http://localhost:3000/mcp" },
+  "loop": { "type": "http", "url": "http://127.0.0.1:8080/mcp" }
+} }

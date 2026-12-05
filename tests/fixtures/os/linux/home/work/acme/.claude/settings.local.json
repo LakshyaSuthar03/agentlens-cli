@@ -1,0 +1,1 @@
+{ "permissions": { "defaultMode": "dontAsk", "allow": ["Bash(git status)"] } }

@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "defaultMode": "bypassPermissions",
+    "allow": ["Bash(*)", "Read(./src/**)", "Bash(npm run test *)"]
+  },
+  "enableAllProjectMcpServers": true,
+  "env": { "ANTHROPIC_API_KEY": "sk-ant-api03-FAKEfakeFAKEfakeFAKEfake0123456789" }
+}

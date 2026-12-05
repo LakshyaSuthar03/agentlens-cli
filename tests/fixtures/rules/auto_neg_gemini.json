@@ -1,0 +1,1 @@
+{ "general": { "defaultApprovalMode": "auto_edit" }, "mcpServers": { "x": { "command": "my-server", "trust": false } } }

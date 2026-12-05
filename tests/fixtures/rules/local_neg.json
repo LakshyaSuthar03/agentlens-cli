@@ -1,0 +1,5 @@
+{ "mcpServers": {
+  "a": { "command": "npx", "args": ["-y", "pkg@1.0.0"] },
+  "b": { "command": "python", "args": ["-m", "mcp_server_time"] },
+  "c": { "command": "docker", "args": ["run", "-i", "--rm", "mcp/fetch"] }
+} }

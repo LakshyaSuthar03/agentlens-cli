@@ -1,0 +1,262 @@
+# Table-driven rule fixtures. Each case parses `file` with `parser` as `tool`, runs every rule,
+# and asserts that `rule` fires (expect = true) or not. `key_path` optionally pins the location.
+# Agent-level rules use `account_type` instead of a file.
+
+# --- SECRET_IN_AGENT_CONFIG ---
+[[case]]
+rule = "SECRET_IN_AGENT_CONFIG"
+tool = "cursor"
+parser = "mcp_json"
+file = "secret_pos_env.json"
+expect = true
+key_path = "mcpServers.gh.env.GITHUB_PERSONAL_ACCESS_TOKEN"
+secret_type = "github_token"
+
+[[case]]
+rule = "SECRET_IN_AGENT_CONFIG"
+tool = "claude_desktop"
+parser = "mcp_json"
+file = "secret_pos_args.json"
+expect = true
+key_path = "mcpServers.db.args[1]"
+secret_type = "postgres_connection_string"
+
+[[case]]
+rule = "SECRET_IN_AGENT_CONFIG"
+tool = "codex_cli"
+parser = "codex_toml"
+file = "secret_pos_codex.toml"
+expect = true
+key_path = "mcp_servers.api.http_headers.X-Api-Key"
+secret_type = "high_entropy_secret"
+
+[[case]]
+rule = "SECRET_IN_AGENT_CONFIG"
+tool = "windsurf"
+parser = "mcp_json"
+file = "secret_pos_pem.json"
+expect = true
+secret_type = "private_key"
+
+[[case]]
+rule = "SECRET_IN_AGENT_CONFIG"
+tool = "vscode_copilot"
+parser = "mcp_json"
+file = "secret_neg.json"
+expect = false
+
+# --- AUTO_APPROVE_MODE ---
+[[case]]
+rule = "AUTO_APPROVE_MODE"
+tool = "claude_code"
+parser = "claude_settings"
+file = "auto_pos_claude_bypass.json"
+expect = true
+key_path = "permissions.defaultMode"
+severity = "high"
+
+[[case]]
+rule = "AUTO_APPROVE_MODE"
+tool = "claude_code"
+parser = "claude_settings"
+file = "auto_pos_claude_auto.json"
+expect = true
+severity = "medium"
+
+[[case]]
+rule = "AUTO_APPROVE_MODE"
+tool = "codex_cli"
+parser = "codex_toml"
+file = "auto_pos_codex_never.toml"
+expect = true
+key_path = "approval_policy"
+severity = "medium"
+
+[[case]]
+rule = "AUTO_APPROVE_MODE"
+tool = "codex_cli"
+parser = "codex_toml"
+file = "auto_pos_codex_full_access.toml"
+expect = true
+key_path = "sandbox_mode"
+severity = "high"
+
+[[case]]
+rule = "AUTO_APPROVE_MODE"
+tool = "gemini_cli"
+parser = "gemini_settings"
+file = "auto_pos_gemini_trust.json"
+expect = true
+key_path = "mcpServers.x.trust"
+
+[[case]]
+rule = "AUTO_APPROVE_MODE"
+tool = "vscode_copilot"
+parser = "vscode_settings"
+file = "auto_pos_vscode.json"
+expect = true
+severity = "info"
+note = "unverified setting name"
+
+[[case]]
+rule = "AUTO_APPROVE_MODE"
+tool = "claude_code"
+parser = "claude_settings"
+file = "auto_neg_claude_dontask.json"
+expect = false
+
+[[case]]
+rule = "AUTO_APPROVE_MODE"
+tool = "claude_code"
+parser = "claude_settings"
+file = "auto_neg_claude_acceptedits.json"
+expect = false
+
+[[case]]
+rule = "AUTO_APPROVE_MODE"
+tool = "codex_cli"
+parser = "codex_toml"
+file = "auto_neg_codex.toml"
+expect = false
+
+[[case]]
+rule = "AUTO_APPROVE_MODE"
+tool = "gemini_cli"
+parser = "gemini_settings"
+file = "auto_neg_gemini.json"
+expect = false
+
+# --- BROAD_SHELL_PERMISSION ---
+[[case]]
+rule = "BROAD_SHELL_PERMISSION"
+tool = "claude_code"
+parser = "claude_settings"
+file = "broad_pos_claude.json"
+expect = true
+key_path = "permissions.allow[1]"
+
+[[case]]
+rule = "BROAD_SHELL_PERMISSION"
+tool = "gemini_cli"
+parser = "gemini_settings"
+file = "broad_pos_gemini.json"
+expect = true
+
+[[case]]
+rule = "BROAD_SHELL_PERMISSION"
+tool = "claude_code"
+parser = "claude_settings"
+file = "broad_neg_claude.json"
+expect = false
+
+[[case]]
+rule = "BROAD_SHELL_PERMISSION"
+tool = "claude_code"
+parser = "claude_settings"
+file = "broad_neg_claude_denied.json"
+expect = false
+
+[[case]]
+rule = "BROAD_SHELL_PERMISSION"
+tool = "gemini_cli"
+parser = "gemini_settings"
+file = "broad_neg_gemini.json"
+expect = false
+
+# --- PROJECT_MCP_AUTO_ENABLED ---
+[[case]]
+rule = "PROJECT_MCP_AUTO_ENABLED"
+tool = "claude_code"
+parser = "claude_settings"
+file = "project_auto_pos.json"
+expect = true
+key_path = "enableAllProjectMcpServers"
+
+[[case]]
+rule = "PROJECT_MCP_AUTO_ENABLED"
+tool = "claude_code"
+parser = "claude_settings"
+file = "project_auto_neg.json"
+expect = false
+
+# --- UNPINNED_MCP_PACKAGE ---
+[[case]]
+rule = "UNPINNED_MCP_PACKAGE"
+tool = "cursor"
+parser = "mcp_json"
+file = "unpinned_pos_npx.json"
+expect = true
+key_path = "mcpServers.fs.args"
+
+[[case]]
+rule = "UNPINNED_MCP_PACKAGE"
+tool = "codex_cli"
+parser = "codex_toml"
+file = "unpinned_pos_codex.toml"
+expect = true
+
+[[case]]
+rule = "UNPINNED_MCP_PACKAGE"
+tool = "cursor"
+parser = "mcp_json"
+file = "unpinned_neg.json"
+expect = false
+
+# --- REMOTE_MCP_UNKNOWN_HOST ---
+[[case]]
+rule = "REMOTE_MCP_UNKNOWN_HOST"
+tool = "claude_code"
+parser = "mcp_json"
+file = "remote_pos.json"
+expect = true
+key_path = "mcpServers.x.url"
+
+[[case]]
+rule = "REMOTE_MCP_UNKNOWN_HOST"
+tool = "gemini_cli"
+parser = "gemini_settings"
+file = "remote_pos_gemini.json"
+expect = true
+
+[[case]]
+rule = "REMOTE_MCP_UNKNOWN_HOST"
+tool = "claude_code"
+parser = "mcp_json"
+file = "remote_neg.json"
+expect = false
+
+# --- MCP_FROM_LOCAL_PATH ---
+[[case]]
+rule = "MCP_FROM_LOCAL_PATH"
+tool = "claude_desktop"
+parser = "mcp_json"
+file = "local_pos.json"
+expect = true
+key_path = "mcpServers.s.command"
+
+[[case]]
+rule = "MCP_FROM_LOCAL_PATH"
+tool = "cursor"
+parser = "mcp_json"
+file = "local_pos_bin.json"
+expect = true
+
+[[case]]
+rule = "MCP_FROM_LOCAL_PATH"
+tool = "cursor"
+parser = "mcp_json"
+file = "local_neg.json"
+expect = false
+
+# --- PERSONAL_ACCOUNT (agent-level; M1 collectors always report "unknown") ---
+[[case]]
+rule = "PERSONAL_ACCOUNT"
+tool = "claude_code"
+account_type = "personal"
+expect = true
+
+[[case]]
+rule = "PERSONAL_ACCOUNT"
+tool = "claude_code"
+account_type = "unknown"
+expect = false

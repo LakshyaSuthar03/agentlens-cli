@@ -1,0 +1,22 @@
+{
+  "numStartups": 42,
+  "oauthAccount": { "emailAddress": "private-person@gmail.test", "organizationName": "Should Not Leak" },
+  "mcpServers": {
+    "github": {
+      "type": "http",
+      "url": "https://api.githubcopilot.com/mcp/",
+      "headers": { "Authorization": "Bearer ghp_FAKEfakeFAKEfakeFAKEfakeFAKEfake0123" }
+    }
+  },
+  "projects": {
+    "/home/dev/work/acme": {
+      "history": [{ "display": "use token ghp_FAKEhistoryFAKEhistoryFAKEhistory123 please" }],
+      "mcpServers": {
+        "pg": {
+          "command": "npx",
+          "args": ["-y", "@modelcontextprotocol/server-postgres", "postgresql://app:FakeLocalPw9@db.internal:5432/app"]
+        }
+      }
+    }
+  }
+}

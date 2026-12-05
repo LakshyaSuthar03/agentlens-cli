@@ -1,0 +1,407 @@
+# AgentLens tool registry.
+#
+# Every config location the collector reads lives in this file, so that paths can be
+# updated without touching parser code. It is compiled into the binary.
+#
+# Path templates
+#   {home}          user home directory                       (shown as ~)
+#   {appdata}       Windows %APPDATA%                         (shown as %APPDATA%)
+#   {localappdata}  Windows %LOCALAPPDATA%
+#   {programfiles}  Windows %ProgramFiles%
+#   {programdata}   Windows %ProgramData%
+#   {xdg_config}    $XDG_CONFIG_HOME or ~/.config (Linux)
+#   {sysroot}       filesystem root on macOS/Linux (empty on a real system; a fixture dir in tests)
+#   ${NAME:-tpl}    environment variable NAME if set and non-empty, else the template `tpl`
+#   A `*` in the final path component is a wildcard (e.g. managed-settings.d/*.json).
+#
+# scope = "user" | "managed" | "project". Project paths are relative to each scanned project dir.
+# verified = false marks a location we could not confirm against current official docs.
+# Each entry records the doc page it was verified against and the date (YYYY-MM-DD).
+
+known_mcp_hosts = [
+  # Hosts of first-party remote MCP servers run by well-known publishers.
+  # Matching is exact or by subdomain (e.g. "mcp.atlassian.com" matches "eu.mcp.atlassian.com").
+  "api.githubcopilot.com",
+  "mcp.stripe.com",
+  "mcp.linear.app",
+  "mcp.notion.com",
+  "mcp.atlassian.com",
+  "mcp.sentry.dev",
+  "mcp.asana.com",
+  "mcp.paypal.com",
+  "mcp.cloudflare.com",
+  "mcp.vercel.com",
+  "mcp.supabase.com",
+  "mcp.figma.com",
+  "huggingface.co",
+  "mcp.context7.com",
+  "mcp.deepwiki.com",
+]
+
+# ---------------------------------------------------------------------------
+[[tool]]
+id = "claude_code"
+name = "Claude Code"
+binaries = ["claude"]
+packages = ["@anthropic-ai/claude-code"]
+docs = [
+  "https://code.claude.com/docs/en/settings",
+  "https://code.claude.com/docs/en/managed-settings",
+  "https://code.claude.com/docs/en/mcp",
+  "https://code.claude.com/docs/en/permissions",
+]
+app_paths = [
+  { path = "{home}/.claude/local/claude", os = ["macos", "linux"] },
+  { path = "{home}/.local/bin/claude", os = ["macos", "linux"] },
+  { path = "{home}/.local/bin/claude.exe", os = ["windows"] },
+  # Claude Code IDE extensions (VS Code and forks). Folder name carries the version.
+  { path = "{home}/.vscode/extensions/anthropic.claude-code-*", version_from_name = true },
+  { path = "{home}/.cursor/extensions/anthropic.claude-code-*", version_from_name = true },
+  { path = "{home}/.windsurf/extensions/anthropic.claude-code-*", version_from_name = true },
+]
+
+[[tool.config]]
+path = "${CLAUDE_CONFIG_DIR:-{home}/.claude}/settings.json"
+parser = "claude_settings"
+scope = "user"
+verified_at = "2026-12-05"
+
+[[tool.config]]
+# Only top-level `mcpServers` (user scope) and `projects.<path>.mcpServers` (local scope)
+# are read. Nothing else in this file is parsed or uploaded.
+path = "${CLAUDE_CONFIG_DIR:-{home}}/.claude.json"
+parser = "claude_json"
+scope = "user"
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = "{sysroot}/Library/Application Support/ClaudeCode/managed-settings.json"
+parser = "claude_settings"
+scope = "managed"
+os = ["macos"]
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = "{sysroot}/Library/Application Support/ClaudeCode/managed-settings.d/*.json"
+parser = "claude_settings"
+scope = "managed"
+os = ["macos"]
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = "{sysroot}/Library/Application Support/ClaudeCode/managed-mcp.json"
+parser = "mcp_json"
+scope = "managed"
+os = ["macos"]
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = "{sysroot}/etc/claude-code/managed-settings.json"
+parser = "claude_settings"
+scope = "managed"
+os = ["linux"]
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = "{sysroot}/etc/claude-code/managed-settings.d/*.json"
+parser = "claude_settings"
+scope = "managed"
+os = ["linux"]
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = "{sysroot}/etc/claude-code/managed-mcp.json"
+parser = "mcp_json"
+scope = "managed"
+os = ["linux"]
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = "{programfiles}/ClaudeCode/managed-settings.json"
+parser = "claude_settings"
+scope = "managed"
+os = ["windows"]
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = "{programfiles}/ClaudeCode/managed-settings.d/*.json"
+parser = "claude_settings"
+scope = "managed"
+os = ["windows"]
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = "{programfiles}/ClaudeCode/managed-mcp.json"
+parser = "mcp_json"
+scope = "managed"
+os = ["windows"]
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = ".mcp.json"
+parser = "mcp_json"
+scope = "project"
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = ".claude/settings.json"
+parser = "claude_settings"
+scope = "project"
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = ".claude/settings.local.json"
+parser = "claude_settings"
+scope = "project"
+verified_at = "2026-12-05"
+
+# ---------------------------------------------------------------------------
+[[tool]]
+id = "claude_desktop"
+name = "Claude Desktop"
+binaries = []
+docs = ["https://modelcontextprotocol.io/quickstart/user"]
+app_paths = [
+  { path = "{sysroot}/Applications/Claude.app", os = ["macos"] },
+  { path = "{home}/Applications/Claude.app", os = ["macos"] },
+  { path = "{localappdata}/AnthropicClaude", os = ["windows"] },
+]
+
+[[tool.config]]
+path = "{home}/Library/Application Support/Claude/claude_desktop_config.json"
+parser = "mcp_json"
+scope = "user"
+os = ["macos"]
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = "{appdata}/Claude/claude_desktop_config.json"
+parser = "mcp_json"
+scope = "user"
+os = ["windows"]
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = "{xdg_config}/Claude/claude_desktop_config.json"
+parser = "mcp_json"
+scope = "user"
+os = ["linux"]
+verified_at = "2026-12-05"
+
+# ---------------------------------------------------------------------------
+# Cursor: cursor.com/docs (including llms.txt) 308-redirects to docs.grok.com as of
+# 2026-12-05; we did not follow the off-domain redirect, so these paths are unverified.
+[[tool]]
+id = "cursor"
+name = "Cursor"
+binaries = ["cursor", "cursor-agent"]
+docs = ["https://cursor.com/docs"]
+app_paths = [
+  { path = "{sysroot}/Applications/Cursor.app", os = ["macos"] },
+  { path = "{home}/Applications/Cursor.app", os = ["macos"] },
+  { path = "{localappdata}/Programs/cursor/Cursor.exe", os = ["windows"] },
+]
+
+[[tool.config]]
+path = "{home}/.cursor/mcp.json"
+parser = "mcp_json"
+scope = "user"
+verified = false
+
+[[tool.config]]
+path = ".cursor/mcp.json"
+parser = "mcp_json"
+scope = "project"
+verified = false
+
+# ---------------------------------------------------------------------------
+[[tool]]
+id = "vscode_copilot"
+name = "VS Code (Copilot)"
+# Installed = the Copilot extension folder exists (or the standalone Copilot CLI is on PATH).
+# The `code` binary alone does not mean Copilot is in use.
+binaries = ["copilot"]
+# VS Code ships a `copilot` shim on PATH (e.g. /snap/code/…/bin/copilot-shim/copilot).
+binary_ignore = ["/copilot-shim/"]
+packages = ["@github/copilot"]
+docs = ["https://code.visualstudio.com/docs/copilot/reference/mcp-configuration"]
+app_paths = [
+  { path = "{home}/.vscode/extensions/github.copilot-chat-*", version_from_name = true },
+  { path = "{home}/.vscode/extensions/github.copilot-*", version_from_name = true },
+  { path = "{home}/.vscode-insiders/extensions/github.copilot-chat-*", version_from_name = true },
+]
+
+[[tool.config]]
+# Native Copilot config ("mcpServers").
+path = "${COPILOT_HOME:-{home}/.copilot}/mcp-config.json"
+parser = "mcp_json"
+scope = "user"
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = ".mcp.json"
+parser = "mcp_json"
+scope = "project"
+verified_at = "2026-12-05"
+
+[[tool.config]]
+# Deprecated editor-managed format ("servers"); removal announced for Feb 2027.
+path = ".vscode/mcp.json"
+parser = "mcp_json"
+scope = "project"
+verified_at = "2026-12-05"
+
+# User-profile files: location of the VS Code user dir is not stated on the fetched page.
+[[tool.config]]
+path = "{home}/Library/Application Support/Code/User/mcp.json"
+parser = "mcp_json"
+scope = "user"
+os = ["macos"]
+verified = false
+
+[[tool.config]]
+path = "{xdg_config}/Code/User/mcp.json"
+parser = "mcp_json"
+scope = "user"
+os = ["linux"]
+verified = false
+
+[[tool.config]]
+path = "{appdata}/Code/User/mcp.json"
+parser = "mcp_json"
+scope = "user"
+os = ["windows"]
+verified = false
+
+[[tool.config]]
+path = "{home}/Library/Application Support/Code/User/settings.json"
+parser = "vscode_settings"
+scope = "user"
+os = ["macos"]
+verified = false
+
+[[tool.config]]
+path = "{xdg_config}/Code/User/settings.json"
+parser = "vscode_settings"
+scope = "user"
+os = ["linux"]
+verified = false
+
+[[tool.config]]
+path = "{appdata}/Code/User/settings.json"
+parser = "vscode_settings"
+scope = "user"
+os = ["windows"]
+verified = false
+
+# ---------------------------------------------------------------------------
+# Windsurf: docs.windsurf.com could not be fetched on 2026-12-05; unverified.
+[[tool]]
+id = "windsurf"
+name = "Windsurf"
+binaries = ["windsurf"]
+docs = ["https://docs.windsurf.com/windsurf/cascade/mcp"]
+app_paths = [
+  { path = "{sysroot}/Applications/Windsurf.app", os = ["macos"] },
+  { path = "{localappdata}/Programs/Windsurf/Windsurf.exe", os = ["windows"] },
+]
+
+[[tool.config]]
+path = "{home}/.codeium/windsurf/mcp_config.json"
+parser = "mcp_json"
+scope = "user"
+verified = false
+
+# ---------------------------------------------------------------------------
+[[tool]]
+id = "codex_cli"
+name = "Codex CLI"
+binaries = ["codex"]
+packages = ["@openai/codex"]
+docs = ["https://learn.chatgpt.com/docs/config-file/config-reference"]
+app_paths = []
+
+[[tool.config]]
+path = "${CODEX_HOME:-{home}/.codex}/config.toml"
+parser = "codex_toml"
+scope = "user"
+verified_at = "2026-12-05"
+
+[[tool.config]]
+# Profiles: $CODEX_HOME/<name>.config.toml
+path = "${CODEX_HOME:-{home}/.codex}/*.config.toml"
+parser = "codex_toml"
+scope = "user"
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = ".codex/config.toml"
+parser = "codex_toml"
+scope = "project"
+verified_at = "2026-12-05"
+
+# ---------------------------------------------------------------------------
+[[tool]]
+id = "gemini_cli"
+name = "Gemini CLI"
+binaries = ["gemini"]
+packages = ["@google/gemini-cli"]
+docs = [
+  "https://geminicli.com/docs/reference/configuration",
+  "https://geminicli.com/docs/tools/mcp-server/",
+]
+app_paths = []
+
+[[tool.config]]
+path = "{home}/.gemini/settings.json"
+parser = "gemini_settings"
+scope = "user"
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = ".gemini/settings.json"
+parser = "gemini_settings"
+scope = "project"
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = "${GEMINI_CLI_SYSTEM_SETTINGS_PATH:-{sysroot}/etc/gemini-cli/settings.json}"
+parser = "gemini_settings"
+scope = "managed"
+os = ["linux"]
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = "${GEMINI_CLI_SYSTEM_SETTINGS_PATH:-{sysroot}/Library/Application Support/GeminiCli/settings.json}"
+parser = "gemini_settings"
+scope = "managed"
+os = ["macos"]
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = "${GEMINI_CLI_SYSTEM_SETTINGS_PATH:-{programdata}/gemini-cli/settings.json}"
+parser = "gemini_settings"
+scope = "managed"
+os = ["windows"]
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = "${GEMINI_CLI_SYSTEM_DEFAULTS_PATH:-{sysroot}/etc/gemini-cli/system-defaults.json}"
+parser = "gemini_settings"
+scope = "managed"
+os = ["linux"]
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = "${GEMINI_CLI_SYSTEM_DEFAULTS_PATH:-{sysroot}/Library/Application Support/GeminiCli/system-defaults.json}"
+parser = "gemini_settings"
+scope = "managed"
+os = ["macos"]
+verified_at = "2026-12-05"
+
+[[tool.config]]
+path = "${GEMINI_CLI_SYSTEM_DEFAULTS_PATH:-{programdata}/gemini-cli/system-defaults.json}"
+parser = "gemini_settings"
+scope = "managed"
+os = ["windows"]
+verified_at = "2026-12-05"

@@ -1,0 +1,5 @@
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
+[mcp_servers.ctx]
+command = "npx.cmd"
+args = ["-y", "@upstash/context7-mcp"]

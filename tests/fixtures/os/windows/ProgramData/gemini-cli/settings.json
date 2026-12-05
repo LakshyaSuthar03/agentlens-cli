@@ -1,0 +1,1 @@
+{ "security": { "disableYoloMode": true }, "mcpServers": { "corp": { "httpUrl": "https://mcp.atlassian.com/v1/mcp" } } }
