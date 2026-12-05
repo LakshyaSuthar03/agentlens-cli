@@ -1,0 +1,3 @@
+# Keep test fixtures and the schema byte-identical on every OS (Windows CI checks them out too).
+tests/fixtures/** text eol=lf
+schema/*.json text eol=lf

@@ -1,4 +1,4 @@
-//! Snapshot schema v1 (see `packages/schema/snapshot.v1.schema.json`).
+//! Snapshot schema v1 (see `schema/snapshot.v1.schema.json` at the collector root).
 
 use std::path::PathBuf;
 

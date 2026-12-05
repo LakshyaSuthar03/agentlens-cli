@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agentlens.dev/schema/snapshot.v1.json",
+  "title": "AgentLens collector snapshot v1",
+  "description": "Redacted metadata produced by `agentlens scan --json`. Never contains secret values, prompts, source code or file contents.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "collector_version", "scanned_at", "device", "agents", "mcp_servers", "findings"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "collector_version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+" },
+    "scanned_at": { "type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$" },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["device_id", "os", "hostname_hash", "user_hint"],
+      "properties": {
+        "device_id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
+        "os": { "enum": ["macos", "linux", "windows"] },
+        "hostname_hash": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
+        "user_hint": { "type": ["string", "null"], "description": "git config user.email, if set" }
+      }
+    },
+    "agents": { "type": "array", "items": { "$ref": "#/$defs/agent" } },
+    "mcp_servers": { "type": "array", "items": { "$ref": "#/$defs/mcp_server" } },
+    "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } }
+  },
+  "$defs": {
+    "tool": {
+      "enum": ["claude_code", "claude_desktop", "cursor", "vscode", "github_copilot", "windsurf", "codex_cli", "gemini_cli"]
+    },
+    "hash12": { "type": "string", "pattern": "^[0-9a-f]{12}$" },
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "category", "ai_extensions", "installed", "version", "config_files", "permission_mode", "broad_permissions", "account_type", "managed_policy_present"],
+      "properties": {
+        "tool": { "$ref": "#/$defs/tool" },
+        "category": { "enum": ["ai_tool", "editor"], "description": "editor = an editor (VS Code) with no AI extension detected; not counted as an AI tool" },
+        "ai_extensions": { "type": "array", "items": { "type": "string" }, "description": "AI extension marketplace ids found in the editor's extension folders" },
+        "installed": { "type": "boolean" },
+        "version": { "type": ["string", "null"] },
+        "config_files": { "type": "array", "items": { "type": "string" } },
+        "permission_mode": {
+          "enum": ["default", "restricted", "auto_classifier", "auto_approve", "bypass", "unknown", "not_applicable"],
+          "description": "Most permissive explicit setting across the tool's config files. restricted = auto-deny anything not pre-approved; auto_classifier = a model approves actions; auto_approve = prompts skipped (sandboxed); bypass = prompts skipped entirely; not_applicable = the tool has no permission model the collector reads."
+        },
+        "broad_permissions": { "type": "array", "items": { "type": "string" } },
+        "account_type": { "enum": ["company", "personal", "unknown"] },
+        "managed_policy_present": { "type": "boolean" }
+      }
+    },
+    "mcp_server": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "scope", "project_path_hash", "name", "transport", "command", "args_redacted", "package", "package_version_pinned", "url_redacted", "env_var_names", "config_file", "enabled"],
+      "properties": {
+        "tool": { "$ref": "#/$defs/tool" },
+        "scope": { "enum": ["user", "project", "managed"] },
+        "project_path_hash": { "oneOf": [{ "$ref": "#/$defs/hash12" }, { "type": "null" }] },
+        "name": { "type": "string" },
+        "transport": { "enum": ["stdio", "http", "sse", "ws"] },
+        "command": { "type": ["string", "null"] },
+        "args_redacted": { "type": "array", "items": { "type": "string" } },
+        "package": { "type": ["string", "null"] },
+        "package_version_pinned": { "type": ["boolean", "null"] },
+        "url_redacted": { "type": ["string", "null"] },
+        "env_var_names": { "type": "array", "items": { "type": "string" } },
+        "config_file": { "type": "string" },
+        "enabled": { "type": "boolean" }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule_id", "severity", "tool", "file", "key_path", "secret_type", "fingerprint", "project_path_hash", "mcp_server", "note"],
+      "properties": {
+        "rule_id": {
+          "enum": [
+            "SECRET_IN_AGENT_CONFIG",
+            "AUTO_APPROVE_MODE",
+            "BROAD_SHELL_PERMISSION",
+            "PROJECT_MCP_AUTO_ENABLED",
+            "UNPINNED_MCP_PACKAGE",
+            "REMOTE_MCP_UNKNOWN_HOST",
+            "MCP_FROM_LOCAL_PATH",
+            "PERSONAL_ACCOUNT"
+          ]
+        },
+        "severity": { "enum": ["critical", "high", "medium", "low", "info"] },
+        "tool": { "$ref": "#/$defs/tool" },
+        "file": { "type": "string" },
+        "key_path": { "type": ["string", "null"] },
+        "secret_type": { "type": ["string", "null"] },
+        "fingerprint": { "oneOf": [{ "$ref": "#/$defs/hash12" }, { "type": "null" }] },
+        "project_path_hash": { "oneOf": [{ "$ref": "#/$defs/hash12" }, { "type": "null" }] },
+        "mcp_server": { "type": ["string", "null"] },
+        "note": { "type": ["string", "null"], "description": "Caveat, e.g. \"unverified setting name\" (such findings have severity info)" }
+      }
+    }
+  }
+}

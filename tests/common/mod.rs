@@ -23,7 +23,7 @@ pub fn scan_fixture(os: Os, name: &str) -> ScanOutput {
 }
 
 pub fn schema_validator() -> jsonschema::Validator {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../packages/schema/snapshot.v1.schema.json");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema/snapshot.v1.schema.json");
     let schema: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     jsonschema::validator_for(&schema).expect("schema compiles")
 }

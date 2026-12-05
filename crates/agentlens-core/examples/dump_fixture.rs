@@ -1,5 +1,5 @@
-//! Writes the Linux fixture snapshot as JSON (used as an API test fixture):
-//! cargo run -p agentlens-core --example dump_fixture > ../../api/test/fixtures/snapshot.linux.json
+//! Prints the Linux fixture machine's snapshot as JSON (handy as a test fixture for consumers
+//! of the snapshot format): cargo run -p agentlens-core --example dump_fixture > snapshot.json
 use agentlens_core::env::{Env, Os};
 use agentlens_core::registry::Registry;
 use agentlens_core::scan::{ScanOptions, scan};

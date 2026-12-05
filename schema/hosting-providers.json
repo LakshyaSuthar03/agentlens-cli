@@ -1,0 +1,70 @@
+[
+  {
+    "suffix": "run.app",
+    "name": "Google Cloud Run"
+  },
+  {
+    "suffix": "appspot.com",
+    "name": "Google App Engine"
+  },
+  {
+    "suffix": "vercel.app",
+    "name": "Vercel"
+  },
+  {
+    "suffix": "workers.dev",
+    "name": "Cloudflare Workers"
+  },
+  {
+    "suffix": "pages.dev",
+    "name": "Cloudflare Pages"
+  },
+  {
+    "suffix": "trycloudflare.com",
+    "name": "Cloudflare Tunnel"
+  },
+  {
+    "suffix": "railway.app",
+    "name": "Railway"
+  },
+  {
+    "suffix": "fly.dev",
+    "name": "Fly.io"
+  },
+  {
+    "suffix": "onrender.com",
+    "name": "Render"
+  },
+  {
+    "suffix": "herokuapp.com",
+    "name": "Heroku"
+  },
+  {
+    "suffix": "netlify.app",
+    "name": "Netlify"
+  },
+  {
+    "suffix": "azurewebsites.net",
+    "name": "Azure App Service"
+  },
+  {
+    "suffix": "azurecontainerapps.io",
+    "name": "Azure Container Apps"
+  },
+  {
+    "suffix": "on.aws",
+    "name": "AWS (Lambda URL / App Runner)"
+  },
+  {
+    "suffix": "ngrok-free.app",
+    "name": "ngrok tunnel"
+  },
+  {
+    "suffix": "ngrok.app",
+    "name": "ngrok tunnel"
+  },
+  {
+    "suffix": "ngrok.io",
+    "name": "ngrok tunnel"
+  }
+]
