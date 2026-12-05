@@ -18,6 +18,32 @@ MEDIUM    Unpinned MCP package               claude_desktop  ~/.config/Claude/cl
 Nothing was uploaded. Run `agentlens scan --dry-run` to see what an upload would contain.
 ```
 
+## Install
+
+macOS and Linux:
+
+```
+curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```
+irm https://github.com/<owner>/<repo>/releases/latest/download/install.ps1 | iex
+```
+
+Both scripts download the archive for your platform and check its SHA-256 against the release's
+`SHA256SUMS`. If the checksum doesn't match, they install nothing. The binary goes into
+`~/.local/bin` (Windows: `%LOCALAPPDATA%\Programs\agentlens`, which is added to your user PATH).
+No admin rights are needed. Options are set through environment variables: `AGENTLENS_VERSION`,
+`AGENTLENS_INSTALL_DIR`, and `AGENTLENS_NO_MODIFY_PATH=1` (Windows only). See the script headers.
+
+You can also download an archive from GitHub Releases yourself and check it with
+`sha256sum -c SHA256SUMS --ignore-missing`.
+
+Release builds: macOS (arm64, x64), Linux (x64, arm64; static musl), Windows (x64). The binaries
+aren't code-signed yet.
+
 ## Commands
 
 | Command | What it does |
