@@ -3,7 +3,7 @@
 mod common;
 
 use agentlens::env::{Env, Os};
-use agentlens::model::{PermissionMode, Scope, Severity, Snapshot, Transport};
+use agentlens::model::{PermissionMode, Scope, Severity, Snapshot, ToolCategory, Transport};
 use agentlens::registry::Registry;
 use agentlens::scan::{self, ScanOptions};
 use agentlens::state::Keys;
@@ -31,12 +31,21 @@ fn linux_fixture() {
     assert!(out.warnings.is_empty(), "{:?}", out.warnings);
     assert_valid(s);
     assert_eq!(s.device.os, Os::Linux);
-    assert_eq!(s.device.user_hint.as_deref(), Some("dev@acme.test"));
+    assert_eq!(s.device.user_hint, None, "git email is never included unless enrolled");
 
     let tools: Vec<&str> = s.agents.iter().map(|a| a.tool.as_str()).collect();
     assert_eq!(
         tools,
-        ["claude_code", "claude_desktop", "cursor", "vscode_copilot", "windsurf", "codex_cli", "gemini_cli"]
+        [
+            "claude_code",
+            "claude_desktop",
+            "cursor",
+            "vscode",
+            "github_copilot",
+            "windsurf",
+            "codex_cli",
+            "gemini_cli"
+        ]
     );
     let cc = agent(s, "claude_code");
     assert!(cc.installed);
@@ -44,7 +53,11 @@ fn linux_fixture() {
     assert_eq!(cc.broad_permissions, vec!["Bash(*)"]);
     assert!(cc.managed_policy_present, "managed-mcp.json / managed-settings.d present");
     assert!(!agent(s, "claude_desktop").installed);
-    assert_eq!(agent(s, "claude_desktop").permission_mode, PermissionMode::Unknown);
+    assert_eq!(agent(s, "claude_desktop").permission_mode, PermissionMode::NotApplicable);
+    assert_eq!(agent(s, "cursor").permission_mode, PermissionMode::NotApplicable);
+    let vscode = agent(s, "vscode");
+    assert_eq!(vscode.category, ToolCategory::Editor, "no AI extension in the Linux fixture");
+    assert!(vscode.ai_extensions.is_empty());
     assert_eq!(agent(s, "codex_cli").permission_mode, PermissionMode::Bypass);
     assert_eq!(agent(s, "gemini_cli").broad_permissions, vec!["run_shell_command"]);
     let gemini = agent(s, "gemini_cli");
@@ -112,7 +125,7 @@ fn linux_fixture() {
     // Known publishers and placeholders do not fire.
     assert!(!s.findings.iter().any(|f| f.mcp_server.as_deref() == Some("sentry")));
     assert!(!s.findings.iter().any(|f| f.mcp_server.as_deref() == Some("stripe")));
-    assert!(!s.findings.iter().any(|f| f.tool == "vscode_copilot" && f.rule_id == "SECRET_IN_AGENT_CONFIG"));
+    assert!(!s.findings.iter().any(|f| f.tool == "vscode" && f.rule_id == "SECRET_IN_AGENT_CONFIG"));
     // Pinned packages do not fire.
     assert!(
         !s.findings
@@ -144,14 +157,19 @@ fn macos_fixture() {
     let codex = agent(s, "codex_cli");
     assert!(codex.installed, "Homebrew codex on PATH");
     assert_eq!(codex.version.as_deref(), Some("0.50.0"), "from the Cellar version folder");
-    let copilot = agent(s, "vscode_copilot");
+    let copilot = agent(s, "github_copilot");
     assert!(copilot.installed, "github.copilot-chat extension folder");
     assert_eq!(copilot.version.as_deref(), Some("0.31.2"));
-    // chat.tools.autoApprove is an unverified setting name: info severity, and it is not used
-    // for the agent-level permission mode, which is therefore unknown.
-    assert_eq!(copilot.permission_mode, PermissionMode::Unknown);
-    let f =
-        s.findings.iter().find(|f| f.rule_id == "AUTO_APPROVE_MODE" && f.tool == "vscode_copilot").unwrap();
+    let vscode = agent(s, "vscode");
+    assert!(vscode.installed, "Visual Studio Code.app");
+    assert_eq!(vscode.config_files, vec!["~/Library/Application Support/Code/User/settings.json"]);
+    assert_eq!(vscode.category, ToolCategory::AiTool, "Copilot extension installed");
+    // The fixture has both Claude Code and Copilot extension folders.
+    assert_eq!(vscode.ai_extensions, vec!["anthropic.claude-code", "github.copilot-chat"]);
+    // VS Code has no permission model the collector reads (its auto-approve setting name is
+    // unverified): "-" in the report, and the finding stays info.
+    assert_eq!(vscode.permission_mode, PermissionMode::NotApplicable);
+    let f = s.findings.iter().find(|f| f.rule_id == "AUTO_APPROVE_MODE" && f.tool == "vscode").unwrap();
     assert_eq!(f.severity, Severity::Info);
     assert_eq!(f.note.as_deref(), Some("unverified setting name"));
 
@@ -255,7 +273,7 @@ fn project_file_already_read_as_user_file_is_not_duplicated() {
     // Scanning from $HOME: ~/.cursor/mcp.json is both the user file and `{project}/.cursor/mcp.json`.
     let root = common::fixture_root("linux");
     let env = Env::fixture(Os::Linux, &root);
-    let opts = ScanOptions { roots: vec![root.join("home")], max_depth: 1, scanned_at: None };
+    let opts = ScanOptions { roots: vec![root.join("home")], max_depth: 1, ..Default::default() };
     let out = scan::scan(&env, &Keys::for_tests(), Registry::bundled(), &opts);
     let n = out.snapshot.mcp_servers.iter().filter(|m| m.tool == "cursor" && m.name == "postgres").count();
     assert_eq!(n, 1);
@@ -275,7 +293,7 @@ fn unparsable_files_become_local_warnings() {
 }
 
 #[test]
-fn vscode_binary_alone_does_not_mean_copilot() {
+fn vscode_binary_is_vscode_not_copilot() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("bin")).unwrap();
     std::fs::write(dir.path().join("bin/code"), "").unwrap();
@@ -284,7 +302,106 @@ fn vscode_binary_alone_does_not_mean_copilot() {
     std::fs::write(dir.path().join("path.txt"), "vscode/bin/copilot-shim\n").unwrap();
     let env = Env::fixture(Os::Linux, dir.path());
     let out = scan::scan(&env, &Keys::for_tests(), Registry::bundled(), &ScanOptions::default());
-    assert!(out.snapshot.agents.iter().all(|a| a.tool != "vscode_copilot"));
+    let vscode = out.snapshot.agents.iter().find(|a| a.tool == "vscode").expect("vscode detected");
+    assert!(vscode.installed);
+    assert!(out.snapshot.agents.iter().all(|a| a.tool != "github_copilot"), "shim/editor is not Copilot");
+}
+
+/// Regression: VS Code installed without `code` on PATH showed as "config only".
+#[test]
+fn vscode_detected_from_install_locations() {
+    // (os, path to create relative to the fixture root, is_dir)
+    let cases: &[(Os, &str)] = &[
+        (Os::Linux, "home/.vscode/extensions/"),
+        (Os::Linux, "sysroot/usr/share/code/"),
+        (Os::Linux, "sysroot/snap/code/"),
+        (Os::Linux, "sysroot/var/lib/flatpak/app/com.visualstudio.code/"),
+        (Os::Linux, "home/.local/share/flatpak/app/com.visualstudio.code/"),
+        (Os::Macos, "sysroot/Applications/Visual Studio Code.app/"),
+        (Os::Macos, "home/.vscode/extensions/"),
+        (Os::Windows, "home/AppData/Local/Programs/Microsoft VS Code/"),
+        (Os::Windows, "ProgramFiles/Microsoft VS Code/"),
+        (Os::Windows, "home/.vscode/extensions/"),
+    ];
+    for (os, rel) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(rel)).unwrap();
+        let env = Env::fixture(*os, dir.path());
+        let out = scan::scan(&env, &Keys::for_tests(), Registry::bundled(), &ScanOptions::default());
+        let vscode = out.snapshot.agents.iter().find(|a| a.tool == "vscode");
+        assert!(vscode.is_some_and(|a| a.installed), "{os:?} {rel}: VS Code not detected");
+        assert!(
+            out.snapshot.agents.iter().all(|a| a.tool != "github_copilot"),
+            "{os:?} {rel}: VS Code must not be labelled Copilot"
+        );
+    }
+}
+
+#[test]
+fn copilot_detected_from_extension_folder_only() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("home/.vscode/extensions/github.copilot-1.380.0")).unwrap();
+    let env = Env::fixture(Os::Linux, dir.path());
+    let out = scan::scan(&env, &Keys::for_tests(), Registry::bundled(), &ScanOptions::default());
+    let copilot = out.snapshot.agents.iter().find(|a| a.tool == "github_copilot").unwrap();
+    assert!(copilot.installed);
+    assert_eq!(copilot.version.as_deref(), Some("1.380.0"));
+    assert!(out.snapshot.agents.iter().any(|a| a.tool == "vscode" && a.installed));
+}
+
+#[test]
+fn user_hint_only_when_requested_for_enrolled_devices() {
+    let root = common::fixture_root("linux");
+    let env = Env::fixture(Os::Linux, &root);
+    assert_eq!(env.user_hint.as_deref(), Some("dev@acme.test"), "fixture provides an email");
+    let off = scan::scan(&env, &Keys::for_tests(), Registry::bundled(), &ScanOptions::default());
+    assert_eq!(off.snapshot.device.user_hint, None);
+    assert!(!serde_json::to_string(&off.snapshot).unwrap().contains("dev@acme.test"));
+    let on = scan::scan(
+        &env,
+        &Keys::for_tests(),
+        Registry::bundled(),
+        &ScanOptions { include_user_hint: true, ..Default::default() },
+    );
+    assert_eq!(on.snapshot.device.user_hint.as_deref(), Some("dev@acme.test"));
+}
+
+#[test]
+fn headline_separates_installed_from_config_only() {
+    use agentlens::model::{AccountType, Agent};
+    let mut snap = common::scan_fixture(Os::Linux, "linux").snapshot;
+    let mk = |tool: &str, installed: bool| Agent {
+        tool: tool.into(),
+        category: ToolCategory::AiTool,
+        ai_extensions: vec![],
+        installed,
+        version: None,
+        config_files: vec![],
+        permission_mode: PermissionMode::Unknown,
+        broad_permissions: vec![],
+        account_type: AccountType::Unknown,
+        managed_policy_present: false,
+    };
+    snap.findings.clear();
+    snap.mcp_servers.truncate(3);
+    snap.agents =
+        vec![mk("claude_code", true), mk("cursor", false), mk("windsurf", false), mk("codex_cli", false)];
+    let plain = |s: String| s.replace("\u{1b}[1m", "").replace("\u{1b}[0m", "");
+    assert_eq!(
+        plain(agentlens::report::headline(&snap)),
+        "AgentLens scan · 1 AI tool installed · 3 more with config files · 3 MCP servers · 0 findings"
+    );
+    snap.agents = vec![mk("cursor", false)];
+    snap.mcp_servers.truncate(1);
+    assert_eq!(
+        plain(agentlens::report::headline(&snap)),
+        "AgentLens scan · 0 AI tools installed · 1 with config files · 1 MCP server · 0 findings"
+    );
+    snap.agents = vec![mk("claude_code", true), mk("codex_cli", true)];
+    assert_eq!(
+        plain(agentlens::report::headline(&snap)),
+        "AgentLens scan · 2 AI tools installed · 1 MCP server · 0 findings"
+    );
 }
 
 #[cfg(unix)]
@@ -330,16 +447,110 @@ fn shared_project_file_is_grouped_for_humans_but_not_in_json() {
         .filter(|f| f.rule_id == "UNPINNED_MCP_PACKAGE")
         .map(|f| f.tool.as_str())
         .collect();
-    assert_eq!(json_hits, vec!["claude_code", "vscode_copilot"]);
+    assert_eq!(json_hits, vec!["claude_code", "github_copilot"]);
 
     let text = agentlens::report::render(&out, Registry::bundled(), &env);
     let lines: Vec<&str> = text.lines().filter(|l| l.contains("Unpinned MCP package")).collect();
     assert_eq!(lines.len(), 1, "{text}");
-    assert!(lines[0].contains("claude_code, vscode_copilot"), "{}", lines[0]);
+    assert!(lines[0].contains("claude_code, github_copilot"), "{}", lines[0]);
     assert!(text.contains(" · 1 finding"), "{text}");
 
     let summary = agentlens::report::Summary::from_snapshot(&out.snapshot);
     assert_eq!(summary.findings_total, 1);
     assert_eq!(summary.mcp_servers, 1);
     assert_eq!(summary.findings_by_rule["UNPINNED_MCP_PACKAGE"], 1);
+}
+
+/// VS Code counts as an AI tool only with an AI extension; otherwise it is listed as an editor.
+#[test]
+fn vscode_is_an_editor_unless_an_ai_extension_is_installed() {
+    // (extension folders, expected category, expected ai_extensions)
+    let cases: &[(&[&str], ToolCategory, &[&str])] = &[
+        (&[], ToolCategory::Editor, &[]),
+        (&["ms-python.python-2025.1.0", "esbenp.prettier-vscode-11.0.0"], ToolCategory::Editor, &[]),
+        (&["anthropic.claude-code-2.1.335-linux-x64"], ToolCategory::AiTool, &["anthropic.claude-code"]),
+        (&["github.copilot-chat-0.31.2"], ToolCategory::AiTool, &["github.copilot-chat"]),
+        (
+            &["github.copilot-1.380.0", "github.copilot-chat-0.31.2", "continue.continue-1.2.0-linux-x64"],
+            ToolCategory::AiTool,
+            &["continue.continue", "github.copilot", "github.copilot-chat"],
+        ),
+        // Similar names that are not the extension id followed by a version.
+        (&["github.copilot-theme-pack", "anthropic.claude-codex-1.0.0"], ToolCategory::Editor, &[]),
+    ];
+    // Look-alike folders must not count as Copilot or Claude Code installs either.
+    let dir = tempfile::tempdir().unwrap();
+    for f in ["github.copilot-theme-pack", "anthropic.claude-codex-1.0.0"] {
+        std::fs::create_dir_all(dir.path().join("home/.vscode/extensions").join(f)).unwrap();
+    }
+    let out = scan::scan(
+        &Env::fixture(Os::Linux, dir.path()),
+        &Keys::for_tests(),
+        Registry::bundled(),
+        &ScanOptions::default(),
+    );
+    assert!(out.snapshot.agents.iter().all(|a| a.tool != "github_copilot" && a.tool != "claude_code"));
+    for (folders, category, extensions) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("home/.vscode/extensions")).unwrap();
+        for f in *folders {
+            std::fs::create_dir_all(dir.path().join("home/.vscode/extensions").join(f)).unwrap();
+        }
+        let env = Env::fixture(Os::Linux, dir.path());
+        let out = scan::scan(&env, &Keys::for_tests(), Registry::bundled(), &ScanOptions::default());
+        let vscode = out.snapshot.agents.iter().find(|a| a.tool == "vscode").unwrap();
+        assert!(vscode.installed);
+        assert_eq!(vscode.category, *category, "{folders:?}");
+        assert_eq!(vscode.ai_extensions, *extensions, "{folders:?}");
+
+        let head = strip_ansi(&agentlens::report::headline(&out.snapshot));
+        let text = strip_ansi(&agentlens::report::render(&out, Registry::bundled(), &env));
+        if *category == ToolCategory::Editor {
+            assert!(head.contains("0 AI tools installed"), "{head}");
+            assert!(text.contains("\nEditors") && text.contains("no AI extension detected"), "{text}");
+        } else {
+            assert!(head.contains("AI tool") && !head.contains("0 AI tools installed"), "{head}");
+            assert!(text.contains("AI extensions: "), "{text}");
+        }
+    }
+}
+
+/// Tools without a permission model show "-" instead of a mode; tools with one show the mode.
+#[test]
+fn report_shows_dash_for_tools_without_a_permission_model() {
+    let root = common::fixture_root("linux");
+    let env = Env::fixture(Os::Linux, &root);
+    let out = common::scan_fixture(Os::Linux, "linux");
+    let text = strip_ansi(&agentlens::report::render(&out, Registry::bundled(), &env));
+    let row = |name: &str| {
+        text.lines()
+            .find(|l| l.trim_start().starts_with(name))
+            .unwrap_or_else(|| panic!("{name} row:\n{text}"))
+            .to_string()
+    };
+    for name in ["Claude Desktop", "Cursor", "Windsurf", "GitHub Copilot", "VS Code"] {
+        let r = row(name);
+        assert!(!r.contains("mode:"), "{r}");
+        assert!(r.contains(" - "), "{r}");
+    }
+    assert!(row("Codex CLI").contains("mode: bypass"));
+    assert!(row("Gemini CLI").contains("mode: default"));
+    assert!(row("Claude Code").contains("mode: bypass"));
+}
+
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            for c2 in chars.by_ref() {
+                if c2.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }

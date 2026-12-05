@@ -38,10 +38,33 @@ known_mcp_hosts = [
   "mcp.deepwiki.com",
 ]
 
+# Generic hosting platforms. A remote MCP server on one of these is still "unknown host"
+# (medium); the finding gets a note naming the platform. Matched by domain suffix.
+hosting_providers = [
+  { suffix = "run.app", name = "Google Cloud Run" },
+  { suffix = "appspot.com", name = "Google App Engine" },
+  { suffix = "vercel.app", name = "Vercel" },
+  { suffix = "workers.dev", name = "Cloudflare Workers" },
+  { suffix = "pages.dev", name = "Cloudflare Pages" },
+  { suffix = "trycloudflare.com", name = "Cloudflare Tunnel" },
+  { suffix = "railway.app", name = "Railway" },
+  { suffix = "fly.dev", name = "Fly.io" },
+  { suffix = "onrender.com", name = "Render" },
+  { suffix = "herokuapp.com", name = "Heroku" },
+  { suffix = "netlify.app", name = "Netlify" },
+  { suffix = "azurewebsites.net", name = "Azure App Service" },
+  { suffix = "azurecontainerapps.io", name = "Azure Container Apps" },
+  { suffix = "on.aws", name = "AWS (Lambda URL / App Runner)" },
+  { suffix = "ngrok-free.app", name = "ngrok tunnel" },
+  { suffix = "ngrok.app", name = "ngrok tunnel" },
+  { suffix = "ngrok.io", name = "ngrok tunnel" },
+]
+
 # ---------------------------------------------------------------------------
 [[tool]]
 id = "claude_code"
 name = "Claude Code"
+permission_model = true
 binaries = ["claude"]
 packages = ["@anthropic-ai/claude-code"]
 docs = [
@@ -216,36 +239,46 @@ verified = false
 
 # ---------------------------------------------------------------------------
 [[tool]]
-id = "vscode_copilot"
-name = "VS Code (Copilot)"
-# Installed = the Copilot extension folder exists (or the standalone Copilot CLI is on PATH).
-# The `code` binary alone does not mean Copilot is in use.
-binaries = ["copilot"]
-# VS Code ships a `copilot` shim on PATH (e.g. /snap/code/…/bin/copilot-shim/copilot).
-binary_ignore = ["/copilot-shim/"]
-packages = ["@github/copilot"]
+# The editor. Installed = `code` on PATH, a known install dir, or ~/.vscode/extensions.
+# Owns VS Code's editor-managed MCP config (.vscode/mcp.json, profile mcp.json, settings.json).
+id = "vscode"
+name = "VS Code"
+# An editor: counted as an AI tool only when one of `ai_extensions` is installed.
+category = "editor"
+binaries = ["code"]
+extension_dirs = ["{home}/.vscode/extensions", "{home}/.vscode-insiders/extensions"]
+# Marketplace ids. Folder names are `<id>-<version>[-<platform>]`.
+ai_extensions = [
+  "github.copilot",
+  "github.copilot-chat",
+  "anthropic.claude-code",
+  "openai.chatgpt",
+  "google.geminicodeassist",
+  "amazonwebservices.amazon-q-vscode",
+  "continue.continue",
+  "saoudrizwan.claude-dev",
+  "rooveterinaryinc.roo-cline",
+  "kilocode.kilo-code",
+  "sourcegraph.cody-ai",
+  "codeium.codeium",
+  "tabnine.tabnine-vscode",
+]
 docs = ["https://code.visualstudio.com/docs/copilot/reference/mcp-configuration"]
 app_paths = [
-  { path = "{home}/.vscode/extensions/github.copilot-chat-*", version_from_name = true },
-  { path = "{home}/.vscode/extensions/github.copilot-*", version_from_name = true },
-  { path = "{home}/.vscode-insiders/extensions/github.copilot-chat-*", version_from_name = true },
+  { path = "{sysroot}/usr/share/code", os = ["linux"] },
+  { path = "{sysroot}/snap/code", os = ["linux"] },
+  { path = "{sysroot}/var/lib/flatpak/app/com.visualstudio.code", os = ["linux"] },
+  { path = "{home}/.local/share/flatpak/app/com.visualstudio.code", os = ["linux"] },
+  { path = "{sysroot}/opt/visual-studio-code", os = ["linux"] },
+  { path = "{sysroot}/Applications/Visual Studio Code.app", os = ["macos"] },
+  { path = "{home}/Applications/Visual Studio Code.app", os = ["macos"] },
+  { path = "{localappdata}/Programs/Microsoft VS Code", os = ["windows"] },
+  { path = "{programfiles}/Microsoft VS Code", os = ["windows"] },
+  { path = "{home}/.vscode/extensions" },
 ]
 
 [[tool.config]]
-# Native Copilot config ("mcpServers").
-path = "${COPILOT_HOME:-{home}/.copilot}/mcp-config.json"
-parser = "mcp_json"
-scope = "user"
-verified_at = "2026-12-05"
-
-[[tool.config]]
-path = ".mcp.json"
-parser = "mcp_json"
-scope = "project"
-verified_at = "2026-12-05"
-
-[[tool.config]]
-# Deprecated editor-managed format ("servers"); removal announced for Feb 2027.
+# Editor-managed format ("servers"); deprecated, removal announced for Feb 2027.
 path = ".vscode/mcp.json"
 parser = "mcp_json"
 scope = "project"
@@ -295,6 +328,37 @@ os = ["windows"]
 verified = false
 
 # ---------------------------------------------------------------------------
+[[tool]]
+# GitHub Copilot (the VS Code extension or the standalone Copilot CLI). Installed = the
+# Copilot extension folder exists or the `copilot` CLI is on PATH. VS Code alone is not Copilot.
+id = "github_copilot"
+name = "GitHub Copilot"
+binaries = ["copilot"]
+# VS Code ships a `copilot` shim on PATH (e.g. /snap/code/…/bin/copilot-shim/copilot).
+binary_ignore = ["/copilot-shim/"]
+packages = ["@github/copilot"]
+docs = ["https://code.visualstudio.com/docs/copilot/reference/mcp-configuration"]
+app_paths = [
+  { path = "{home}/.vscode/extensions/github.copilot-chat-*", version_from_name = true },
+  { path = "{home}/.vscode/extensions/github.copilot-*", version_from_name = true },
+  { path = "{home}/.vscode-insiders/extensions/github.copilot-chat-*", version_from_name = true },
+]
+
+[[tool.config]]
+# Native Copilot config ("mcpServers").
+path = "${COPILOT_HOME:-{home}/.copilot}/mcp-config.json"
+parser = "mcp_json"
+scope = "user"
+verified_at = "2026-12-05"
+
+[[tool.config]]
+# Native Copilot workspace config (also read by Claude Code).
+path = ".mcp.json"
+parser = "mcp_json"
+scope = "project"
+verified_at = "2026-12-05"
+
+# ---------------------------------------------------------------------------
 # Windsurf: docs.windsurf.com could not be fetched on 2026-12-05; unverified.
 [[tool]]
 id = "windsurf"
@@ -316,6 +380,7 @@ verified = false
 [[tool]]
 id = "codex_cli"
 name = "Codex CLI"
+permission_model = true
 binaries = ["codex"]
 packages = ["@openai/codex"]
 docs = ["https://learn.chatgpt.com/docs/config-file/config-reference"]
@@ -344,6 +409,7 @@ verified_at = "2026-12-05"
 [[tool]]
 id = "gemini_cli"
 name = "Gemini CLI"
+permission_model = true
 binaries = ["gemini"]
 packages = ["@google/gemini-cli"]
 docs = [

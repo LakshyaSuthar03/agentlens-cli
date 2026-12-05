@@ -198,7 +198,7 @@ mod tests {
             "--api-key=abc",
             "GITHUB_TOKEN=ghp_x",
             "/home/alice/Desktop",
-            "FAKEFAKEq8Z2vL0xR7mN4pK9sT1wY6bC3dF5gq8Z",
+            "FAKEq8Z2vL0xR7mN4pK9sT1wY6bC3dF5gH0jq8Z",
         ]
         .iter()
         .map(|s| s.to_string())

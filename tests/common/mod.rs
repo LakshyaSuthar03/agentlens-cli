@@ -17,6 +17,7 @@ pub fn scan_fixture(os: Os, name: &str) -> ScanOutput {
         roots: vec![root.join("home/work")],
         max_depth: 4,
         scanned_at: Some("2026-12-05T10:00:00Z".into()),
+        include_user_hint: false,
     };
     scan::scan(&env, &Keys::for_tests(), Registry::bundled(), &opts)
 }

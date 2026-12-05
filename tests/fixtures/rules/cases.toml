@@ -40,7 +40,7 @@ secret_type = "private_key"
 
 [[case]]
 rule = "SECRET_IN_AGENT_CONFIG"
-tool = "vscode_copilot"
+tool = "vscode"
 parser = "mcp_json"
 file = "secret_neg.json"
 expect = false
@@ -91,7 +91,7 @@ key_path = "mcpServers.x.trust"
 
 [[case]]
 rule = "AUTO_APPROVE_MODE"
-tool = "vscode_copilot"
+tool = "vscode"
 parser = "vscode_settings"
 file = "auto_pos_vscode.json"
 expect = true
@@ -224,6 +224,16 @@ tool = "claude_code"
 parser = "mcp_json"
 file = "remote_neg.json"
 expect = false
+
+[[case]]
+rule = "REMOTE_MCP_UNKNOWN_HOST"
+tool = "claude_code"
+parser = "mcp_json"
+file = "remote_pos_hosted.json"
+expect = true
+key_path = "mcpServers.sheets.url"
+severity = "medium"
+note = "Hosted on Google Cloud Run (self-hosted or third-party)"
 
 # --- MCP_FROM_LOCAL_PATH ---
 [[case]]

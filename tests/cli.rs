@@ -7,10 +7,10 @@ mod common;
 
 use std::process::{Command, Output, Stdio};
 
-fn run(args: &[&str], state: &std::path::Path) -> Output {
+fn cmd(args: &[&str], state: &std::path::Path) -> Command {
     let root = common::fixture_root("linux");
-    Command::new(env!("CARGO_BIN_EXE_agentlens"))
-        .args(args)
+    let mut c = Command::new(env!("CARGO_BIN_EXE_agentlens"));
+    c.args(args)
         .env("HOME", root.join("home"))
         .env("PATH", root.join("bin"))
         .env("AGENTLENS_STATE_DIR", state)
@@ -20,9 +20,12 @@ fn run(args: &[&str], state: &std::path::Path) -> Output {
         .env_remove("COPILOT_HOME")
         .env("NO_COLOR", "1")
         .current_dir(root.join("home/work"))
-        .stdin(Stdio::null())
-        .output()
-        .unwrap()
+        .stdin(Stdio::null());
+    c
+}
+
+fn run(args: &[&str], state: &std::path::Path) -> Output {
+    cmd(args, state).output().unwrap()
 }
 
 fn json(out: &Output) -> serde_json::Value {
@@ -87,8 +90,23 @@ fn terminal_report() {
     let text = String::from_utf8(out.stdout).unwrap();
     assert!(text.starts_with("AgentLens scan · "), "{text}");
     if cfg!(target_os = "linux") {
-        // 15, not 16: the binary reads the real /etc, so the fixture's managed-mcp.json is not seen.
-        assert!(text.starts_with("AgentLens scan · 7 AI tools · 15 MCP servers · "), "{text}");
+        // claude, codex and cursor are on the fixture PATH. System install dirs (e.g. /snap/code
+        // for VS Code) are real paths, so the host may add installed tools; the total is fixed.
+        // 15 servers, not 16: the binary reads the real /etc, not the fixture's managed-mcp.json.
+        let head = text.lines().next().unwrap();
+        let nums: Vec<usize> = head
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|p| !p.is_empty())
+            .map(|p| p.parse().unwrap())
+            .collect();
+        assert!(
+            head.contains(" AI tools installed · ") && head.contains(" more with config files · "),
+            "{head}"
+        );
+        assert!(nums[0] >= 3, "{head}");
+        // 8 tools, minus VS Code, which has no AI extension in the fixture and is an editor.
+        assert_eq!(nums[0] + nums[1], 7, "{head}");
+        assert_eq!(nums[2], 15, "{head}");
     }
     assert!(text.contains("CRITICAL  Secret in agent config"));
     assert!(text.contains("Nothing was uploaded."));
@@ -116,12 +134,17 @@ fn summary_contains_only_counts() {
     assert!(text.contains("SECRET_IN_AGENT_CONFIG"));
 
     let sum = json(&run(&["scan", "--summary", "--json"], state.path()));
-    assert_eq!(sum["tools_detected"], full["agents"].as_array().unwrap().len());
+    let agents = full["agents"].as_array().unwrap();
+    let ai = agents.iter().filter(|a| a["category"] == "ai_tool").count();
+    assert_eq!(sum["tools_detected"], ai);
+    assert_eq!(sum["editors_detected"], agents.len() - ai);
+    assert_eq!(sum["editors_detected"], 1, "VS Code without an AI extension is an editor");
     let keys: Vec<&String> = sum.as_object().unwrap().keys().collect();
     assert_eq!(
         keys,
         [
             "collector_version",
+            "editors_detected",
             "findings_by_rule",
             "findings_by_severity",
             "findings_total",
@@ -150,4 +173,100 @@ fn summary_contains_only_counts() {
         assert!(!text.contains(needle.as_str()), "summary text contains {needle:?}:\n{text}");
         assert!(!sum_text.contains(needle.as_str()), "summary JSON contains {needle:?}");
     }
+}
+
+/// Regression: results must not depend on the working directory; the default root is $HOME.
+#[test]
+fn default_root_is_home_not_cwd() {
+    let state = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let mut from_project = json(&run(&["scan", "--json"], state.path()));
+    let mut from_elsewhere =
+        json(&cmd(&["scan", "--json"], state.path()).current_dir(elsewhere.path()).output().unwrap());
+    from_project["scanned_at"] = serde_json::Value::Null;
+    from_elsewhere["scanned_at"] = serde_json::Value::Null;
+    assert_eq!(from_project, from_elsewhere);
+    // The acme project lives under ~/work and is found from anywhere.
+    assert!(from_elsewhere["mcp_servers"].as_array().unwrap().iter().any(|m| m["name"] == "sentry"));
+    // --roots still overrides.
+    let only =
+        json(&cmd(&["scan", "--json", "--roots"], state.path()).arg(elsewhere.path()).output().unwrap());
+    assert!(!only["mcp_servers"].as_array().unwrap().iter().any(|m| m["name"] == "sentry"));
+}
+
+/// A fake `git` that records each call and prints an email, so tests can tell whether the
+/// collector looked up the git email at all.
+fn fake_git(dir: &std::path::Path) -> std::path::PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let marker = dir.join("git-called");
+    let script = dir.join("git");
+    std::fs::write(
+        &script,
+        format!("#!/bin/sh\necho called >> '{}'\necho dev@acme.test\n", marker.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    marker
+}
+
+fn path_with(dir: &std::path::Path) -> std::ffi::OsString {
+    std::env::join_paths([common::fixture_root("linux").join("bin"), dir.to_path_buf()]).unwrap()
+}
+
+/// Regression: the git email must not appear (or even be looked up) unless enrolled.
+#[test]
+fn git_email_never_included_without_enrollment() {
+    let state = tempfile::tempdir().unwrap();
+    let gitdir = tempfile::tempdir().unwrap();
+    let marker = fake_git(gitdir.path());
+    for args in [
+        &["scan", "--json"][..],
+        &["scan", "--dry-run"],
+        &["scan", "--summary"],
+        &["scan", "--summary", "--json"],
+        &["scan"],
+    ] {
+        let out = cmd(args, state.path()).env("PATH", path_with(gitdir.path())).output().unwrap();
+        assert!(out.status.success());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stdout.contains("dev@acme.test"), "{args:?} leaked the git email");
+        assert!(!stderr.contains("git email"), "{args:?}: {stderr}");
+    }
+    let dry = json(
+        &cmd(&["scan", "--dry-run"], state.path()).env("PATH", path_with(gitdir.path())).output().unwrap(),
+    );
+    assert!(dry["device"]["user_hint"].is_null());
+    assert!(!marker.exists(), "git must not be executed for unenrolled devices");
+}
+
+#[test]
+fn git_email_included_once_enrolled() {
+    let state = tempfile::tempdir().unwrap();
+    std::fs::write(
+        state.path().join("enrollment.json"),
+        r#"{"token": "al_enroll_test", "server": "http://127.0.0.1:9"}"#,
+    )
+    .unwrap();
+    let gitdir = tempfile::tempdir().unwrap();
+    let marker = fake_git(gitdir.path());
+
+    let out =
+        cmd(&["scan", "--dry-run"], state.path()).env("PATH", path_with(gitdir.path())).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(stderr.contains("Includes your git email so your team can identify this device."), "{stderr}");
+    let dry = json(&out);
+    assert_eq!(dry["device"]["user_hint"], "dev@acme.test");
+    assert!(marker.exists());
+
+    let j =
+        json(&cmd(&["scan", "--json"], state.path()).env("PATH", path_with(gitdir.path())).output().unwrap());
+    assert_eq!(j["device"]["user_hint"], "dev@acme.test");
+
+    // The summary never carries it, enrolled or not.
+    let sum = cmd(&["scan", "--summary", "--json"], state.path())
+        .env("PATH", path_with(gitdir.path()))
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&sum.stdout).contains("dev@acme.test"));
 }

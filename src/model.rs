@@ -38,12 +38,16 @@ pub enum PermissionMode {
     /// Skips prompts entirely (e.g. Claude Code `bypassPermissions`).
     Bypass,
     Unknown,
+    /// The tool has no permission model the collector understands (e.g. Claude Desktop,
+    /// Cursor, VS Code). Shown as "-".
+    NotApplicable,
 }
 
 impl PermissionMode {
     /// Higher = more permissive. Used to pick the agent-level mode across config files.
     pub fn rank(self) -> i32 {
         match self {
+            PermissionMode::NotApplicable => -2,
             PermissionMode::Unknown => -1,
             PermissionMode::Restricted => 0,
             PermissionMode::Default => 1,
@@ -52,6 +56,15 @@ impl PermissionMode {
             PermissionMode::Bypass => 4,
         }
     }
+}
+
+/// Whether an agent entry is an AI tool or a plain editor (VS Code without an AI extension).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolCategory {
+    #[default]
+    AiTool,
+    Editor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -107,6 +120,11 @@ pub struct Device {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Agent {
     pub tool: String,
+    /// `editor` for an editor with no AI extension detected; such entries are not counted as
+    /// AI tools in the headline or summary.
+    pub category: ToolCategory,
+    /// AI extensions found in the editor's extension folders (e.g. `github.copilot-chat`).
+    pub ai_extensions: Vec<String>,
     pub installed: bool,
     pub version: Option<String>,
     pub config_files: Vec<String>,

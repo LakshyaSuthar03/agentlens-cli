@@ -9,7 +9,7 @@ nothing anywhere.
 
 ```
 $ agentlens scan
-AgentLens scan · 3 AI tools · 11 MCP servers · 5 findings
+AgentLens scan · 2 AI tools installed · 1 more with config files · 11 MCP servers · 5 findings
 
 CRITICAL  Secret in agent config             cursor          ~/.cursor/mcp.json  mcpServers.postgres.env.DATABASE_URL (postgres connection string)
 HIGH      Auto-approve mode enabled          claude_code     ~/.claude/settings.json  defaultMode = bypassPermissions
@@ -25,7 +25,7 @@ Nothing was uploaded. Run `agentlens scan --dry-run` to see what an upload would
 | `agentlens scan` | Scan this machine and print a report. No network access. |
 | `agentlens scan --json` | Print the redacted snapshot (schema v1) as JSON. |
 | `agentlens scan --dry-run` | Print exactly what an upload would contain, without uploading. |
-| `agentlens scan --roots <dirs…> --depth N` | Where to look for project configs (default: the current directory, depth 4). |
+| `agentlens scan --roots <dirs…> --depth N` | Where to look for project configs (default: your home directory, depth 4, so results don't depend on where you run it). |
 | `agentlens scan --no-projects` | Only scan user-level and system-level config files. |
 | `agentlens scan --summary [--json]` | Print only counts: tools, MCP servers, and findings per rule and severity. No paths, names, hostnames or fingerprints, so it is safe to share. |
 | `agentlens scan --version-check` | Also run `<tool> --version` for tools on PATH. This is off by default (see below). |
@@ -44,7 +44,8 @@ it was checked against the tool's official docs, or marked `verified = false`.
 | Claude Code | `~/.claude/settings.json`, `~/.claude.json` (only `mcpServers` and `projects.*.mcpServers` are read), managed `managed-settings.json`, `managed-settings.d/*.json`, `managed-mcp.json` | `.mcp.json`, `.claude/settings.json`, `.claude/settings.local.json` |
 | Claude Desktop | `claude_desktop_config.json` (macOS, Windows, Linux) | |
 | Cursor *(unverified)* | `~/.cursor/mcp.json` | `.cursor/mcp.json` |
-| VS Code / Copilot | `~/.copilot/mcp-config.json`; user-profile `mcp.json` and `settings.json` *(unverified)* | `.mcp.json`, `.vscode/mcp.json` |
+| VS Code | user-profile `mcp.json` and `settings.json` *(unverified)* | `.vscode/mcp.json` |
+| GitHub Copilot | `~/.copilot/mcp-config.json` | `.mcp.json` |
 | Windsurf *(unverified)* | `~/.codeium/windsurf/mcp_config.json` | |
 | Codex CLI | `~/.codex/config.toml`, `~/.codex/*.config.toml` | `.codex/config.toml` |
 | Gemini CLI | `~/.gemini/settings.json`, system `settings.json` / `system-defaults.json` | `.gemini/settings.json` |
@@ -54,9 +55,24 @@ Project discovery walks the given roots up to depth 4. It skips hidden directori
 follow symlinks.
 
 A tool counts as **installed** if its binary is on `PATH` or a known app or extension folder
-exists, such as `Cursor.app` or `~/.vscode/extensions/anthropic.claude-code-*`. For Copilot the
-signal is the `github.copilot*` extension folder or the standalone `copilot` CLI. The `code`
-binary doesn't count, and neither does the `copilot-shim` that VS Code puts on PATH.
+exists, such as `Cursor.app` or `~/.vscode/extensions/anthropic.claude-code-*`.
+
+VS Code counts as an **AI tool** only when an AI extension is installed: Copilot, Claude Code,
+Codex (`openai.chatgpt`), Gemini Code Assist, Amazon Q, Continue, Cline, Roo, Kilo, Cody,
+Codeium or Tabnine. The list is in `registry.toml`. Otherwise VS Code is listed under
+**Editors** and isn't counted in the headline or in `--summary`'s AI-tool count. Snapshot agents
+carry `category` (`ai_tool` | `editor`) and `ai_extensions`.
+
+Only Claude Code, Codex CLI and Gemini CLI have a permission model the collector reads. Every
+other tool reports `permission_mode: "not_applicable"`, shown as `-` in the report.
+
+VS Code and GitHub Copilot are reported as two separate tools:
+- **VS Code** is installed if `code` is on PATH, a standard install folder exists
+  (`/usr/share/code`, `/snap/code`, Flatpak, `Visual Studio Code.app`,
+  `%LOCALAPPDATA%\Programs\Microsoft VS Code`), or `~/.vscode/extensions` exists.
+- **GitHub Copilot** is installed only if a `github.copilot*` extension folder exists or the
+  standalone `copilot` CLI is on PATH. VS Code by itself is not Copilot, and the `copilot-shim`
+  that VS Code puts on PATH doesn't count.
 
 **Versions are read from files; no third-party binary is executed:**
 - extension folder names (`anthropic.claude-code-2.1.335-linux-x64`)
@@ -80,7 +96,7 @@ JSON snapshot keeps one entry per tool.
 | `BROAD_SHELL_PERMISSION` | high | Allow rules permit every shell command: `Bash`, `Bash(*)`, or Gemini `run_shell_command` |
 | `PROJECT_MCP_AUTO_ENABLED` | high | Claude Code `enableAllProjectMcpServers: true` |
 | `UNPINNED_MCP_PACKAGE` | medium | MCP server run via `npx`/`uvx`/`pipx`/`bunx`/`pnpm dlx`… without an exact version |
-| `REMOTE_MCP_UNKNOWN_HOST` | medium | HTTP/SSE MCP server on a host outside the built-in publisher list (localhost is ignored) |
+| `REMOTE_MCP_UNKNOWN_HOST` | medium | HTTP/SSE MCP server on a host outside the built-in publisher list (localhost is ignored). On generic hosting platforms such as `*.run.app`, `*.vercel.app`, `*.workers.dev`, `*.railway.app`, `*.fly.dev` or `*.onrender.com`, the `note` names the platform, e.g. "Hosted on Google Cloud Run (self-hosted or third-party)" |
 | `MCP_FROM_LOCAL_PATH` | low | MCP server runs a local script or binary |
 | `PERSONAL_ACCOUNT` | medium | Only where a personal sign-in can be detected reliably. No tool documents such a signal yet, so this release always reports `account_type: "unknown"` |
 
@@ -104,8 +120,10 @@ is exactly what `agentlens scan --dry-run` prints. In particular:
   query parameters and secret-looking arguments become `***`, and your home directory becomes `~`.
 - **Project paths are hashed** with the install key. File paths are shown relative to `~`,
   `%APPDATA%` or `{project}`.
-- `user_hint` is your `git config --global user.email`, if set. It lets the dashboard link a
-  device to a person.
+- **Your git email (`user_hint`) is only included once the device is enrolled** in an
+  organization with `agentlens login`. Until then it is `null` in `--json` and `--dry-run`, and
+  `git` isn't even run. `--summary` never includes it. When it is included, `--dry-run` says so:
+  "Includes your git email so your team can identify this device."
 
 Local state (device id and install key) is stored in `$XDG_CONFIG_HOME/agentlens/state.json` or
 the platform's config directory. Override the location with `AGENTLENS_STATE_DIR`.
@@ -118,7 +136,7 @@ in CI) and by `tests/no_network.rs`. On Linux the tests also run a scan inside a
 namespace and under `strace`.
 
 The collector executes nothing by default. The only exceptions:
-- `git config --global user.email`, which fills `user_hint`
+- `git config --global user.email`, only on enrolled devices
 - `<tool> --version`, when you pass `--version-check`
 
 ## Development

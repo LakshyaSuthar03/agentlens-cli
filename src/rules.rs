@@ -15,6 +15,7 @@ pub const UNVERIFIED_NOTE: &str = "unverified setting name";
 pub struct RuleCtx<'a> {
     pub keys: &'a Keys,
     pub known_hosts: &'a [String],
+    pub hosting_providers: &'a [crate::registry::HostingProvider],
     pub env: &'a Env,
 }
 
@@ -271,6 +272,8 @@ fn remote_mcp_unknown_host(def: &RuleDef, doc: &Doc, ctx: &RuleCtx) -> Vec<Findi
         let detail = format!("\"{}\" → {}", s.name, redact::redact_url(url));
         let mut f = base(def, doc, Some(format!("{}.url", s.key_path)), detail);
         f.mcp_server = Some(s.name.clone());
+        f.note = mcp::hosting_provider(&host, ctx.hosting_providers)
+            .map(|p| format!("Hosted on {p} (self-hosted or third-party)"));
         out.push(f);
     }
     out
@@ -329,6 +332,8 @@ mod tests {
     fn agent(account: AccountType) -> Agent {
         Agent {
             tool: "claude_code".into(),
+            category: crate::model::ToolCategory::AiTool,
+            ai_extensions: vec![],
             installed: true,
             version: None,
             config_files: vec!["~/.claude/settings.json".into()],

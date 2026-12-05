@@ -83,6 +83,19 @@ impl Keys {
     }
 }
 
+/// File written by `agentlens login` once the device is enrolled in an organization.
+pub const ENROLLMENT_FILE: &str = "enrollment.json";
+
+/// Whether this device is enrolled: `<state_dir>/enrollment.json` exists with a non-empty
+/// `token`. Personal data such as the git email is only collected for enrolled devices.
+pub fn is_enrolled(dir: &Path) -> bool {
+    std::fs::read_to_string(dir.join(ENROLLMENT_FILE))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("token").and_then(|t| t.as_str()).map(|t| !t.trim().is_empty()))
+        .unwrap_or(false)
+}
+
 #[cfg(unix)]
 fn write_private(path: &Path, body: &[u8]) -> anyhow::Result<()> {
     use std::io::Write;
@@ -129,6 +142,18 @@ mod tests {
         assert_eq!(f.len(), 12);
         assert!(f.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(k.fingerprint("/a"), k.path_hash("/a"));
+    }
+
+    #[test]
+    fn enrollment_requires_a_token() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!is_enrolled(dir.path()));
+        std::fs::write(dir.path().join(ENROLLMENT_FILE), r#"{"token": ""}"#).unwrap();
+        assert!(!is_enrolled(dir.path()));
+        std::fs::write(dir.path().join(ENROLLMENT_FILE), "not json").unwrap();
+        assert!(!is_enrolled(dir.path()));
+        std::fs::write(dir.path().join(ENROLLMENT_FILE), r#"{"token": "al_enroll_x"}"#).unwrap();
+        assert!(is_enrolled(dir.path()));
     }
 
     #[test]

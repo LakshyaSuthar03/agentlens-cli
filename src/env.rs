@@ -48,7 +48,8 @@ pub struct Env {
     /// Where the collector keeps its device id and install key.
     pub state_dir: PathBuf,
     pub hostname: String,
-    /// `git config --global user.email`, if available.
+    /// `git config --global user.email`. Only looked up (and only uploaded) for enrolled
+    /// devices; `from_system` leaves it empty.
     pub user_hint: Option<String>,
     /// Whether `<tool> --version` may be executed to detect versions. Off unless the user
     /// passes `--version-check`: the collector does not run third-party binaries by default.
@@ -124,7 +125,7 @@ impl Env {
             path_dirs,
             state_dir,
             hostname: gethostname::gethostname().to_string_lossy().into_owned(),
-            user_hint: git_user_email(),
+            user_hint: None,
             exec_versions: false,
         })
     }
@@ -212,7 +213,8 @@ impl Env {
     }
 }
 
-fn git_user_email() -> Option<String> {
+/// `git config --global user.email`. Called only for enrolled devices.
+pub fn git_user_email() -> Option<String> {
     let out = Command::new("git")
         .args(["config", "--global", "--get", "user.email"])
         .stdin(Stdio::null())

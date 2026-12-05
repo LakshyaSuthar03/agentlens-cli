@@ -42,6 +42,8 @@ fn findings_for(case: &Case) -> Vec<agentlens::model::Finding> {
     if let Some(account) = case.account_type {
         let agent = Agent {
             tool: case.tool.clone(),
+            category: agentlens::model::ToolCategory::AiTool,
+            ai_extensions: vec![],
             installed: true,
             version: None,
             config_files: vec![],
@@ -59,7 +61,13 @@ fn findings_for(case: &Case) -> Vec<agentlens::model::Finding> {
     let doc =
         Doc::from_text(&case.tool, Scope::User, case.parser.expect("parser"), &loc, None, true, &text, &keys)
             .unwrap_or_else(|e| panic!("{file}: {e}"));
-    let ctx = RuleCtx { keys: &keys, known_hosts: &Registry::bundled().known_mcp_hosts, env: &env };
+    let reg = Registry::bundled();
+    let ctx = RuleCtx {
+        keys: &keys,
+        known_hosts: &reg.known_mcp_hosts,
+        hosting_providers: &reg.hosting_providers,
+        env: &env,
+    };
     rules::evaluate_doc(&doc, &ctx)
 }
 

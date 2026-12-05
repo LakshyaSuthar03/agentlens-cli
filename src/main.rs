@@ -33,7 +33,7 @@ enum Cmd {
         /// Upload the redacted snapshot to your organization.
         #[arg(long)]
         upload: bool,
-        /// Directories to search for project configs (default: current directory).
+        /// Directories to search for project configs (default: your home directory).
         #[arg(long, num_args = 1.., value_name = "PATH")]
         roots: Vec<PathBuf>,
         /// Maximum directory depth for project discovery.
@@ -106,14 +106,21 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let mut env = Env::from_system()?;
             env.exec_versions = version_check;
             let keys = Keys::load_or_create(&env.state_dir)?;
+            // The git email is personal data: only looked up and included once the device is
+            // enrolled in an organization (`agentlens login`).
+            let enrolled = agentlens::state::is_enrolled(&env.state_dir);
+            if enrolled {
+                env.user_hint = agentlens::env::git_user_email();
+            }
+            // Default to the home directory so results don't depend on where the command runs.
             let roots = if no_projects {
                 vec![]
             } else if roots.is_empty() {
-                vec![std::env::current_dir()?]
+                vec![env.home.clone()]
             } else {
                 roots
             };
-            let opts = ScanOptions { roots, max_depth: depth, scanned_at: None };
+            let opts = ScanOptions { roots, max_depth: depth, scanned_at: None, include_user_hint: enrolled };
             let reg = Registry::bundled();
             let out = scan::scan(&env, &keys, reg, &opts);
 
@@ -128,6 +135,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 eprintln!(
                     "Dry run: this is exactly what `agentlens scan --upload` would send. Nothing was uploaded."
                 );
+                if out.snapshot.device.user_hint.is_some() {
+                    eprintln!("Includes your git email so your team can identify this device.");
+                }
                 println!("{}", serde_json::to_string_pretty(&out.snapshot)?);
             } else if json {
                 println!("{}", serde_json::to_string_pretty(&out.snapshot)?);

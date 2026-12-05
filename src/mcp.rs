@@ -217,6 +217,19 @@ pub fn is_loopback(host: &str) -> bool {
         || host == "host.docker.internal"
 }
 
+/// The generic hosting platform a host belongs to (e.g. `*.run.app` → Google Cloud Run).
+/// The longest matching suffix wins.
+pub fn hosting_provider<'a>(
+    host: &str,
+    providers: &'a [crate::registry::HostingProvider],
+) -> Option<&'a str> {
+    providers
+        .iter()
+        .filter(|p| host == p.suffix || host.ends_with(&format!(".{}", p.suffix)))
+        .max_by_key(|p| p.suffix.len())
+        .map(|p| p.name.as_str())
+}
+
 pub fn is_known_host(host: &str, known: &[String]) -> bool {
     known.iter().any(|k| host == k || host.ends_with(&format!(".{k}")))
 }
@@ -288,6 +301,20 @@ mod tests {
         assert_eq!(local_path("npx", &v(&["./local.js"])), None);
         assert_eq!(local_path("docker", &v(&["run", "-i", "mcp/fetch"])), None);
         assert_eq!(local_path("mcp-server-time", &[]), None);
+    }
+
+    #[test]
+    fn hosting_providers() {
+        let reg = crate::registry::Registry::bundled();
+        let p = |h: &str| hosting_provider(h, &reg.hosting_providers);
+        assert_eq!(p("gdrive-sheets-mcp-a6bj43ztua-uc.a.run.app"), Some("Google Cloud Run"));
+        assert_eq!(p("my-mcp.vercel.app"), Some("Vercel"));
+        assert_eq!(p("x.y.workers.dev"), Some("Cloudflare Workers"));
+        assert_eq!(p("app.up.railway.app"), Some("Railway"));
+        assert_eq!(p("mcp.fly.dev"), Some("Fly.io"));
+        assert_eq!(p("mcp.onrender.com"), Some("Render"));
+        assert_eq!(p("evilrun.app"), None, "suffix must match on a label boundary");
+        assert_eq!(p("mcp.example.com"), None);
     }
 
     #[test]

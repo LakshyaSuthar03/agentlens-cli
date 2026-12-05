@@ -11,7 +11,9 @@ use walkdir::WalkDir;
 
 use crate::env::Env;
 use crate::mcp;
-use crate::model::{AccountType, Agent, Device, Finding, McpServer, PermissionMode, Scope, Snapshot};
+use crate::model::{
+    AccountType, Agent, Device, Finding, McpServer, PermissionMode, Scope, Snapshot, ToolCategory,
+};
 use crate::parsers::{self, ParseCtx, Parsed};
 use crate::redact;
 use crate::registry::{ConfigLoc, ParserKind, Registry, ToolDef};
@@ -33,11 +35,13 @@ pub struct ScanOptions {
     pub max_depth: usize,
     /// Fixed timestamp (tests). None = now.
     pub scanned_at: Option<String>,
+    /// Put `env.user_hint` (git email) in the snapshot. Only for enrolled devices.
+    pub include_user_hint: bool,
 }
 
 impl Default for ScanOptions {
     fn default() -> Self {
-        ScanOptions { roots: vec![], max_depth: 4, scanned_at: None }
+        ScanOptions { roots: vec![], max_depth: 4, scanned_at: None, include_user_hint: false }
     }
 }
 
@@ -189,12 +193,22 @@ pub fn scan(env: &Env, keys: &Keys, reg: &Registry, opts: &ScanOptions) -> ScanO
             _ => None,
         }
         .or(name_version);
+        let ai_extensions = detect_ai_extensions(tool, env);
+        let category = if tool.category == ToolCategory::Editor && ai_extensions.is_empty() {
+            ToolCategory::Editor
+        } else {
+            ToolCategory::AiTool
+        };
+        let permission_mode =
+            if tool.permission_model { aggregate_mode(&tdocs) } else { PermissionMode::NotApplicable };
         agents.push(Agent {
             tool: tool.id.clone(),
+            category,
+            ai_extensions,
             installed,
             version,
             config_files: config_files.into_iter().collect(),
-            permission_mode: aggregate_mode(&tdocs),
+            permission_mode,
             broad_permissions: broad.into_iter().collect(),
             account_type: AccountType::Unknown,
             managed_policy_present: tdocs.iter().any(|d| d.scope == Scope::Managed),
@@ -238,7 +252,8 @@ pub fn scan(env: &Env, keys: &Keys, reg: &Registry, opts: &ScanOptions) -> ScanO
     });
 
     // 6. Findings.
-    let ctx = RuleCtx { keys, known_hosts: &reg.known_mcp_hosts, env };
+    let ctx =
+        RuleCtx { keys, known_hosts: &reg.known_mcp_hosts, hosting_providers: &reg.hosting_providers, env };
     let mut findings: Vec<Finding> = docs.iter().flat_map(|d| rules::evaluate_doc(d, &ctx)).collect();
     findings.extend(agents.iter().flat_map(rules::evaluate_agent));
     let mut dedup = HashSet::new();
@@ -270,7 +285,7 @@ pub fn scan(env: &Env, keys: &Keys, reg: &Registry, opts: &ScanOptions) -> ScanO
             device_id: keys.device_id.clone(),
             os: env.os,
             hostname_hash: keys.hostname_hash(&env.hostname),
-            user_hint: env.user_hint.clone(),
+            user_hint: if opts.include_user_hint { env.user_hint.clone() } else { None },
         },
         agents,
         mcp_servers: servers,
@@ -337,6 +352,25 @@ fn aggregate_mode(docs: &[&Doc]) -> PermissionMode {
     if all.contains(&PermissionMode::Default) { PermissionMode::Default } else { PermissionMode::Unknown }
 }
 
+/// AI extensions installed in an editor: folders named `<id>-<version>…` in its extension dirs.
+fn detect_ai_extensions(tool: &ToolDef, env: &Env) -> Vec<String> {
+    let mut found = BTreeSet::new();
+    for tpl in &tool.extension_dirs {
+        let Some(dir) = template::resolve(tpl, env, None) else { continue };
+        let Ok(entries) = std::fs::read_dir(&dir.real) else { continue };
+        for e in entries.filter_map(Result::ok).filter(|e| e.path().is_dir()) {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            for id in &tool.ai_extensions {
+                let rest = name.strip_prefix(&format!("{}-", id.to_lowercase()));
+                if rest.is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit())) {
+                    found.insert(id.clone());
+                }
+            }
+        }
+    }
+    found.into_iter().collect()
+}
+
 #[derive(Debug, Clone, Default)]
 struct Install {
     installed: bool,
@@ -359,7 +393,20 @@ fn detect_install(tool: &ToolDef, env: &Env) -> Install {
     }
     for ap in tool.app_paths.iter().filter(|a| a.os.contains(&env.os)) {
         let Some(r) = template::resolve(&ap.path, env, None) else { continue };
-        let matches = template::expand_glob_any(&r);
+        let mut matches = template::expand_glob_any(&r);
+        if ap.version_from_name {
+            // `publisher.name-*` must be followed by a version: `github.copilot-*` must not match
+            // `github.copilot-theme-pack`, nor `anthropic.claude-code-*` `anthropic.claude-codex-1.0`.
+            let pattern = r.real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if let Some(prefix) = pattern.strip_suffix('*') {
+                matches.retain(|m| {
+                    let name =
+                        m.real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    name.strip_prefix(prefix)
+                        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+                });
+            }
+        }
         let version = |m: &Resolved| {
             let name = m.real.file_name()?.to_string_lossy().into_owned();
             VERSION_RE.find(&name).map(|v| v.as_str().to_string())

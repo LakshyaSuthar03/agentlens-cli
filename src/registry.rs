@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 use crate::env::Os;
-use crate::model::Scope;
+use crate::model::{Scope, ToolCategory};
 
 const REGISTRY_TOML: &str = include_str!("../registry.toml");
 
@@ -23,13 +23,34 @@ pub enum ParserKind {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Registry {
     pub known_mcp_hosts: Vec<String>,
+    #[serde(default)]
+    pub hosting_providers: Vec<HostingProvider>,
     pub tool: Vec<ToolDef>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct HostingProvider {
+    pub suffix: String,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ToolDef {
     pub id: String,
     pub name: String,
+    /// `editor` tools only count as AI tools when an AI extension is detected.
+    #[serde(default)]
+    pub category: ToolCategory,
+    /// Whether the collector understands this tool's permission/approval settings. Tools
+    /// without one report `permission_mode: "not_applicable"` (shown as "-").
+    #[serde(default)]
+    pub permission_model: bool,
+    /// Editor extension folders to look in for `ai_extensions`.
+    #[serde(default)]
+    pub extension_dirs: Vec<String>,
+    /// Marketplace ids of AI extensions (folder names are `<id>-<version>[-<platform>]`).
+    #[serde(default)]
+    pub ai_extensions: Vec<String>,
     #[serde(default)]
     pub binaries: Vec<String>,
     #[serde(default)]
@@ -106,7 +127,8 @@ mod tests {
             "claude_code",
             "claude_desktop",
             "cursor",
-            "vscode_copilot",
+            "vscode",
+            "github_copilot",
             "windsurf",
             "codex_cli",
             "gemini_cli",
@@ -126,6 +148,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn permission_models_and_categories() {
+        let r = Registry::bundled();
+        let with_model: Vec<&str> =
+            r.tool.iter().filter(|t| t.permission_model).map(|t| t.id.as_str()).collect();
+        assert_eq!(with_model, ["claude_code", "codex_cli", "gemini_cli"]);
+        let editors: Vec<&str> =
+            r.tool.iter().filter(|t| t.category == ToolCategory::Editor).map(|t| t.id.as_str()).collect();
+        assert_eq!(editors, ["vscode"]);
+        assert!(r.tool("vscode").unwrap().ai_extensions.iter().any(|e| e == "github.copilot-chat"));
     }
 
     #[test]
