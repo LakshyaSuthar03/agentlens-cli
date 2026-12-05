@@ -24,7 +24,6 @@ function Install-AgentLens {
     # is split in two so the check below still recognises an unfilled placeholder.
     $placeholder = '__AGENTLENS_' + 'REPO__'
     $version = if ($env:AGENTLENS_VERSION) { $env:AGENTLENS_VERSION } else { 'latest' }
-    $installDir = if ($env:AGENTLENS_INSTALL_DIR) { $env:AGENTLENS_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\agentlens' }
 
     if ($env:AGENTLENS_DOWNLOAD_BASE) {
         $base = $env:AGENTLENS_DOWNLOAD_BASE.TrimEnd('/', '\')
@@ -39,6 +38,9 @@ function Install-AgentLens {
         Write-Output $base
         return
     }
+
+    # Only needed (and only defined on Windows) for an actual install, so after the print-base exit.
+    $installDir = if ($env:AGENTLENS_INSTALL_DIR) { $env:AGENTLENS_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\agentlens' }
 
     $arch = $env:PROCESSOR_ARCHITECTURE
     if ($arch -ne 'AMD64' -and $arch -ne 'ARM64') { throw "Unsupported architecture: $arch" }
