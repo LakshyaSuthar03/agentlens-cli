@@ -18,7 +18,8 @@ anstream.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# preserve_order: edits of ~/.claude/settings.json keep the user's key order.
+serde_json = { workspace = true, features = ["preserve_order"] }
 time.workspace = true
 ureq.workspace = true
 

@@ -48,7 +48,8 @@
         },
         "broad_permissions": { "type": "array", "items": { "type": "string" } },
         "account_type": { "enum": ["company", "personal", "unknown"] },
-        "managed_policy_present": { "type": "boolean" }
+        "managed_policy_present": { "type": "boolean" },
+        "telemetry_configured": { "type": "boolean", "description": "Claude Code only: OpenTelemetry export configured in user or managed settings (collector 0.4+)" }
       }
     },
     "mcp_server": {

@@ -341,6 +341,7 @@ mod tests {
             broad_permissions: vec![],
             account_type: account,
             managed_policy_present: false,
+            telemetry_configured: None,
         }
     }
 

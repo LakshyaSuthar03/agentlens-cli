@@ -75,8 +75,23 @@ pub fn parse_settings(text: &str) -> anyhow::Result<Parsed> {
         });
     }
 
+    p.telemetry = telemetry_from_env(root.get("env"));
     p.secret_scan.push((String::new(), root));
     Ok(p)
+}
+
+/// Telemetry export settings in a settings file's `env` block (names from
+/// code.claude.com/docs/en/monitoring-usage). None when the block sets none of them.
+pub fn telemetry_from_env(env: Option<&Value>) -> Option<bool> {
+    let env = env?.as_object()?;
+    let get = |k: &str| env.get(k).and_then(Value::as_str).map(str::trim);
+    let keys = ["CLAUDE_CODE_ENABLE_TELEMETRY", "OTEL_METRICS_EXPORTER", "OTEL_LOGS_EXPORTER"];
+    if keys.iter().all(|k| get(k).is_none()) {
+        return None;
+    }
+    let enabled = matches!(get("CLAUDE_CODE_ENABLE_TELEMETRY"), Some("1" | "true" | "TRUE" | "True"));
+    let otlp = |k: &str| get(k).is_some_and(|v| v.split(',').any(|e| e.trim() == "otlp"));
+    Some(enabled && (otlp("OTEL_METRICS_EXPORTER") || otlp("OTEL_LOGS_EXPORTER")))
 }
 
 /// `~/.claude.json` is written by Claude Code and holds much more than config. Only the

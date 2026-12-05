@@ -51,6 +51,7 @@ fn findings_for(case: &Case) -> Vec<agentlens_core::model::Finding> {
             broad_permissions: vec![],
             account_type: account,
             managed_policy_present: false,
+            telemetry_configured: None,
         };
         return rules::evaluate_agent(&agent);
     }

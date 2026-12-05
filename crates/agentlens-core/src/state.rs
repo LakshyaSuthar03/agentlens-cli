@@ -141,6 +141,17 @@ pub fn is_enrolled(dir: &Path) -> bool {
     Enrollment::load(dir).is_some()
 }
 
+/// Write `body` to `path` with mode 0600 (Unix), replacing any existing file atomically.
+pub fn write_private_replace(path: &Path, body: &[u8]) -> anyhow::Result<()> {
+    let dir = path.parent().context("path has no parent")?;
+    std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    let name = path.file_name().context("path has no file name")?.to_string_lossy();
+    let tmp = dir.join(format!(".{name}.tmp"));
+    let _ = std::fs::remove_file(&tmp);
+    write_private(&tmp, body)?;
+    std::fs::rename(&tmp, path).with_context(|| format!("cannot replace {}", path.display()))
+}
+
 #[cfg(unix)]
 fn write_private(path: &Path, body: &[u8]) -> anyhow::Result<()> {
     use std::io::Write;

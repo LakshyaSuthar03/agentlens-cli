@@ -136,6 +136,10 @@ pub struct Agent {
     pub account_type: AccountType,
     /// A managed/system policy file for this tool exists on the machine.
     pub managed_policy_present: bool,
+    /// Claude Code only: OpenTelemetry export is configured in user or managed settings.
+    /// Absent for other tools (and from collectors older than 0.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telemetry_configured: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

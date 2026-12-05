@@ -2,6 +2,7 @@
 //! produces a redacted snapshot. Nothing in this crate performs network I/O.
 
 pub mod env;
+pub mod git_remote;
 pub mod mcp;
 pub mod model;
 pub mod parsers;

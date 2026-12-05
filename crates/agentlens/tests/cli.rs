@@ -139,7 +139,8 @@ fn summary_contains_only_counts() {
     assert_eq!(sum["tools_detected"], ai);
     assert_eq!(sum["editors_detected"], agents.len() - ai);
     assert_eq!(sum["editors_detected"], 1, "VS Code without an AI extension is an editor");
-    let keys: Vec<&String> = sum.as_object().unwrap().keys().collect();
+    let mut keys: Vec<&String> = sum.as_object().unwrap().keys().collect();
+    keys.sort();
     assert_eq!(
         keys,
         [
@@ -484,7 +485,15 @@ fn quiet_upload_logs_and_sends_the_scheduled_flag() {
     assert!(out.stdout.is_empty(), "quiet prints nothing");
     let file = std::fs::read_to_string(state.path().join("agentlens.log")).unwrap();
     assert!(file.trim_end().ends_with("Uploaded to Acme Corp."), "{file}");
-    let first: serde_json::Value = serde_json::from_str(&log.lock().unwrap()[0].body).unwrap();
+    let snaps = || {
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r.path == "/api/v1/ingest/snapshot")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let first: serde_json::Value = serde_json::from_str(&snaps()[0].body).unwrap();
     assert_eq!(first["device"]["scheduled"], false);
     assert!(common::schema_validator().is_valid(&first));
 
@@ -495,7 +504,7 @@ fn quiet_upload_logs_and_sends_the_scheduled_flag() {
     )
     .unwrap();
     assert!(run(&["scan", "--upload", "--quiet"], state.path()).status.success());
-    let second: serde_json::Value = serde_json::from_str(&log.lock().unwrap()[1].body).unwrap();
+    let second: serde_json::Value = serde_json::from_str(&snaps()[1].body).unwrap();
     assert_eq!(second["device"]["scheduled"], true);
     assert!(common::schema_validator().is_valid(&second));
 }
@@ -508,4 +517,198 @@ fn quiet_upload_failure_is_logged() {
     assert_eq!(out.status.code(), Some(1));
     let file = std::fs::read_to_string(state.path().join("agentlens.log")).unwrap();
     assert!(file.contains("failed: upload failed: could not reach"), "{file}");
+}
+
+// ---------------------------------------------------------------- M5: telemetry, attribution
+
+fn json_api(
+    routes: &'static [(&'static str, u16, &'static str)],
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Recorded>>>) {
+    fake_api(move |_, path| {
+        let p = path.split('?').next().unwrap_or(path);
+        routes
+            .iter()
+            .find(|(r, _, _)| *r == p)
+            .map(|(_, s, b)| (*s, b.to_string()))
+            .unwrap_or((404, r#"{"message":"not found"}"#.into()))
+    })
+}
+
+#[test]
+fn telemetry_enable_requires_login_and_changes_nothing() {
+    let state = tempfile::tempdir().unwrap();
+    let claude = tempfile::tempdir().unwrap();
+    let out =
+        cmd(&["telemetry", "enable"], state.path()).env("CLAUDE_CONFIG_DIR", claude.path()).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert!(!claude.path().join("settings.json").exists());
+}
+
+#[test]
+fn telemetry_enable_and_disable_round_trip() {
+    let state = tempfile::tempdir().unwrap();
+    let claude = tempfile::tempdir().unwrap();
+    let settings = claude.path().join("settings.json");
+    std::fs::write(&settings, r#"{"model":"opus","env":{"MY_VAR":"1"}}"#).unwrap();
+    let (url, log) = json_api(&[(
+        "/api/v1/ingest/otlp-token",
+        201,
+        r#"{"token":"al_otlp_secretvalue","metrics_endpoint":"http://127.0.0.1:9/otlp/v1/metrics","logs_endpoint":"http://127.0.0.1:9/otlp/v1/logs"}"#,
+    )]);
+    enroll(state.path(), &url);
+    let run_c =
+        |args: &[&str]| cmd(args, state.path()).env("CLAUDE_CONFIG_DIR", claude.path()).output().unwrap();
+
+    let out = run_c(&["telemetry", "enable"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("set env.CLAUDE_CODE_ENABLE_TELEMETRY = 1"), "{text}");
+    assert!(text.contains("prompts, Claude's responses"), "prints what is not sent: {text}");
+    let body = std::fs::read_to_string(&settings).unwrap();
+    assert!(!body.contains("al_otlp_secretvalue"), "token stays out of the Claude settings: {body}");
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["model"], "opus");
+    assert_eq!(v["env"]["MY_VAR"], "1");
+    assert_eq!(v["env"]["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"], "http://127.0.0.1:9/otlp/v1/logs");
+    assert_eq!(v["env"]["OTEL_LOG_USER_PROMPTS"], "0");
+    assert_eq!(v["env"]["OTEL_LOG_TOOL_DETAILS"], "0");
+    assert!(v["otelHeadersHelper"].as_str().unwrap().ends_with("telemetry headers"));
+    let req = log.lock().unwrap().iter().find(|r| r.path == "/api/v1/ingest/otlp-token").cloned().unwrap();
+    assert!(req.body.contains("\"device_id\""));
+
+    let headers = run_c(&["telemetry", "headers"]);
+    let h: serde_json::Value = serde_json::from_slice(&headers.stdout).unwrap();
+    assert_eq!(h["Authorization"], "Bearer al_otlp_secretvalue");
+    assert!(String::from_utf8_lossy(&run_c(&["telemetry", "status"]).stdout).contains("telemetry: on"));
+
+    assert!(run_c(&["telemetry", "disable"]).status.success());
+    let back: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    assert_eq!(back, serde_json::json!({"model":"opus","env":{"MY_VAR":"1"}}));
+    assert_eq!(String::from_utf8_lossy(&run_c(&["telemetry", "headers"]).stdout).trim(), "{}");
+}
+
+#[test]
+fn attribution_enable_is_refused_while_the_org_feature_is_off() {
+    let state = tempfile::tempdir().unwrap();
+    let claude = tempfile::tempdir().unwrap();
+    let (url, _) =
+        json_api(&[("/api/v1/ingest/config", 200, r#"{"attribution":{"enabled":false,"patterns":[]}}"#)]);
+    enroll(state.path(), &url);
+    let out = cmd(&["attribution", "enable"], state.path())
+        .env("CLAUDE_CONFIG_DIR", claude.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!claude.path().join("settings.json").exists());
+}
+
+#[test]
+fn attribution_enable_installs_the_hook() {
+    let state = tempfile::tempdir().unwrap();
+    let claude = tempfile::tempdir().unwrap();
+    let (url, _) = json_api(&[(
+        "/api/v1/ingest/config",
+        200,
+        r#"{"attribution":{"enabled":true,"patterns":["github.com/acme/*"]}}"#,
+    )]);
+    enroll(state.path(), &url);
+    let run_c =
+        |args: &[&str]| cmd(args, state.path()).env("CLAUDE_CONFIG_DIR", claude.path()).output().unwrap();
+    let out = run_c(&["attribution", "enable"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Never sent"));
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(claude.path().join("settings.json")).unwrap()).unwrap();
+    let h = &v["hooks"]["SessionStart"][0]["hooks"][0];
+    assert_eq!(h["type"], "command");
+    assert_eq!(h["async"], true);
+    assert!(h["command"].as_str().unwrap().contains("hook session-start"));
+    assert!(run_c(&["attribution", "disable"]).status.success());
+    let v: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(claude.path().join("settings.json")).unwrap()).unwrap();
+    assert!(v.get("hooks").is_none());
+}
+
+fn run_hook(state: &std::path::Path, stdin: &str) -> (Output, std::time::Duration) {
+    use std::io::Write;
+    let start = std::time::Instant::now();
+    let mut child = cmd(&["hook", "session-start"], state)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    (out, start.elapsed())
+}
+
+#[test]
+fn hook_is_silent_never_fails_and_queues_when_the_server_is_unreachable() {
+    let state = tempfile::tempdir().unwrap();
+    // Nothing listens on port 1: connection refused.
+    enroll(state.path(), "http://127.0.0.1:1");
+    std::fs::write(
+        state.path().join("org-config.json"),
+        r#"{"attribution":{"enabled":true,"patterns":["github.com/acme/*"]}}"#,
+    )
+    .unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(repo.path().join(".git")).unwrap();
+    std::fs::write(
+        repo.path().join(".git/config"),
+        "[remote \"origin\"]\n url = git@github.com:me/private-thing.git\n",
+    )
+    .unwrap();
+    let payload = serde_json::json!({"session_id":"sess-1","cwd":repo.path(),"hook_event_name":"SessionStart","source":"startup","transcript_path":"/home/me/.claude/x.jsonl"});
+    let (out, took) = run_hook(state.path(), &payload.to_string());
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stdout.is_empty(), "SessionStart stdout would be injected into Claude's context");
+    assert!(out.stderr.is_empty());
+    assert!(took < std::time::Duration::from_secs(3), "took {took:?}");
+    let q = std::fs::read_to_string(state.path().join("attribution-queue.jsonl")).unwrap();
+    assert!(q.contains("\"personal\"") && q.contains("sess-1"), "{q}");
+    assert!(
+        !q.contains("private-thing")
+            && !q.contains(repo.path().to_str().unwrap())
+            && !q.contains("transcript"),
+        "{q}"
+    );
+
+    for garbage in ["", "not json", "{}", "{\"session_id\": 5}"] {
+        let (out, _) = run_hook(state.path(), garbage);
+        assert_eq!(out.status.code(), Some(0));
+        assert!(out.stdout.is_empty() && out.stderr.is_empty());
+    }
+    // Not logged in / no cached config: still silent success, nothing queued.
+    let fresh = tempfile::tempdir().unwrap();
+    let (out, _) = run_hook(fresh.path(), &payload.to_string());
+    assert_eq!(out.status.code(), Some(0));
+    assert!(!fresh.path().join("attribution-queue.jsonl").exists());
+}
+
+#[test]
+fn queued_events_flush_on_the_next_upload() {
+    let state = tempfile::tempdir().unwrap();
+    let (url, log) = json_api(&[
+        ("/api/v1/ingest/snapshot", 201, r#"{"org_name":"Acme Corp","snapshot_id":"s1","duplicate":false}"#),
+        (
+            "/api/v1/ingest/config",
+            200,
+            r#"{"attribution":{"enabled":true,"patterns":["github.com/acme/*"]}}"#,
+        ),
+        ("/api/v1/ingest/attribution", 200, r#"{"accepted":1,"disabled":false}"#),
+    ]);
+    enroll(state.path(), &url);
+    std::fs::write(
+        state.path().join("attribution-queue.jsonl"),
+        "{\"session_id\":\"s-q\",\"classification\":\"no_repo\",\"timestamp\":\"2026-12-05T10:00:00Z\"}\n",
+    )
+    .unwrap();
+    let out = run(&["scan", "--upload"], state.path());
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Sent 1 queued work-attribution event."));
+    let sent = log.lock().unwrap().iter().find(|r| r.path == "/api/v1/ingest/attribution").cloned().unwrap();
+    assert!(sent.body.contains("s-q") && sent.body.contains("device_id"));
+    assert!(!state.path().join("attribution-queue.jsonl").exists());
 }

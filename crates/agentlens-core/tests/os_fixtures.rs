@@ -382,6 +382,7 @@ fn headline_separates_installed_from_config_only() {
         broad_permissions: vec![],
         account_type: AccountType::Unknown,
         managed_policy_present: false,
+        telemetry_configured: None,
     };
     snap.findings.clear();
     snap.mcp_servers.truncate(3);

@@ -212,6 +212,7 @@ pub fn scan(env: &Env, keys: &Keys, reg: &Registry, opts: &ScanOptions) -> ScanO
             broad_permissions: broad.into_iter().collect(),
             account_type: AccountType::Unknown,
             managed_policy_present: tdocs.iter().any(|d| d.scope == Scope::Managed),
+            telemetry_configured: telemetry_configured(&tool.id, &tdocs),
         });
     }
 
@@ -539,4 +540,14 @@ fn now_rfc3339() -> String {
     let now = now.replace_nanosecond(0).unwrap_or(now);
     now.format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_else(|_| "1970-01-01T00:00:00Z".into())
+}
+
+/// Claude Code reads telemetry export settings only from managed settings, user settings and the
+/// shell (project files ignore them), so only user and managed files count. Managed wins.
+fn telemetry_configured(tool: &str, docs: &[&Doc]) -> Option<bool> {
+    if tool != "claude_code" {
+        return None;
+    }
+    let pick = |scope: Scope| docs.iter().filter(|d| d.scope == scope).find_map(|d| d.parsed.telemetry);
+    Some(pick(Scope::Managed).or_else(|| pick(Scope::User)).unwrap_or(false))
 }

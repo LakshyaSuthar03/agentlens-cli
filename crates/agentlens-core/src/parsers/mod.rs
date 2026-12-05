@@ -62,6 +62,10 @@ pub struct Parsed {
     /// Key paths of signals whose setting names could not be verified against official docs.
     /// Findings from them are `info` severity and they don't change the agent's permission mode.
     pub unverified_keys: Vec<String>,
+    /// Claude Code OpenTelemetry export configured in this file's `env` block
+    /// (`CLAUDE_CODE_ENABLE_TELEMETRY` truthy and an `otlp` metrics or logs exporter).
+    /// None: the file has no telemetry settings.
+    pub telemetry: Option<bool>,
 }
 
 pub struct ParseCtx<'a> {

@@ -71,8 +71,62 @@ enum Cmd {
         #[command(subcommand)]
         action: ScheduleAction,
     },
+    /// Send Claude Code usage (tokens, cost, sessions) to your organization via OpenTelemetry.
+    Telemetry {
+        #[command(subcommand)]
+        action: TelemetryAction,
+    },
+    /// Classify Claude Code sessions as company code, personal code or no repo (a Claude Code hook).
+    Attribution {
+        #[command(subcommand)]
+        action: AttributionAction,
+    },
+    /// Show usage numbers.
+    Usage {
+        /// Your own numbers, as your organization sees them.
+        #[arg(long)]
+        me: bool,
+        /// Print JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Entry points Claude Code calls (installed by `agentlens attribution enable`).
+    #[command(hide = true)]
+    Hook {
+        #[command(subcommand)]
+        event: HookEvent,
+    },
     /// Print the collector version.
     Version,
+}
+
+#[derive(Subcommand)]
+enum TelemetryAction {
+    /// Point Claude Code's telemetry at your organization (user settings; requires login).
+    Enable,
+    /// Show whether Claude Code telemetry goes to your organization.
+    Status,
+    /// Restore the Claude Code settings from before `telemetry enable`.
+    Disable,
+    /// Print the OTLP auth header as JSON (called by Claude Code's `otelHeadersHelper`).
+    #[command(hide = true)]
+    Headers,
+}
+
+#[derive(Subcommand)]
+enum AttributionAction {
+    /// Install the Claude Code SessionStart hook (requires login and the feature on for your org).
+    Enable,
+    /// Show whether the hook is installed and how many events are queued.
+    Status,
+    /// Remove the hook. Other hooks are left alone.
+    Disable,
+}
+
+#[derive(Subcommand)]
+enum HookEvent {
+    /// Claude Code SessionStart hook: classify the session's folder and queue one event.
+    SessionStart,
 }
 
 #[derive(Subcommand)]
@@ -89,8 +143,11 @@ enum ScheduleAction {
     Remove,
 }
 
+mod attribution;
+mod claude_settings;
 mod client;
 mod schedule;
+mod telemetry;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -120,6 +177,16 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Schedule { action } => schedule_cmd(action),
+        Cmd::Telemetry { action } => telemetry_cmd(action),
+        Cmd::Attribution { action } => attribution_cmd(action),
+        Cmd::Usage { me, json } => usage_cmd(me, json),
+        Cmd::Hook { event: HookEvent::SessionStart } => {
+            // Fail-open: whatever happens, exit 0 and print nothing.
+            if let Ok(env) = Env::from_system() {
+                attribution::run_hook(&env.state_dir);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         Cmd::Scan { json, dry_run, upload, roots, depth, no_projects, version_check, summary, quiet } => {
             let mut env = Env::from_system()?;
             let enrollment = Enrollment::load(&env.state_dir);
@@ -164,10 +231,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 }
                 return Ok(match upload_snapshot(&enrollment, &out.snapshot) {
                     Ok(msg) => {
+                        let extra = after_upload(&enrollment, &env.state_dir, &keys.device_id);
                         if quiet {
-                            schedule::log_line(&env.state_dir, &msg);
+                            schedule::log_line(&env.state_dir, &format!("{msg}{extra}"));
                         } else {
-                            println!("{msg}");
+                            println!("{msg}{extra}");
                         }
                         ExitCode::SUCCESS
                     }
@@ -230,6 +298,9 @@ fn login(token: &str, server: &str) -> anyhow::Result<ExitCode> {
                 org_id: Some(who.org_id),
             }
             .save(&env.state_dir)?;
+            if let Ok(cfg) = client.org_config() {
+                let _ = attribution::save_org_config(&env.state_dir, &cfg);
+            }
             println!("Logged in to {} ({}).", who.org_name, client.server());
             println!("Run `agentlens scan --upload` to send this device's first scan.");
             println!("Uploads include your git email (if set) so your team can identify this device.");
@@ -345,4 +416,273 @@ fn schedule_cmd(action: ScheduleAction) -> anyhow::Result<ExitCode> {
             }
         },
     }
+}
+
+/// After a successful upload: refresh the cached org settings and send queued attribution
+/// events. Returns a short note for the output (empty when nothing happened).
+fn after_upload(enrollment: &Enrollment, state_dir: &std::path::Path, device_id: &str) -> String {
+    let _ = attribution::refresh_org_config(enrollment, state_dir);
+    let Ok(client) = client::Client::new(&enrollment.server, &enrollment.token) else { return String::new() };
+    match attribution::flush(state_dir, &client, device_id) {
+        Ok(attribution::Flush::Sent(n)) => {
+            format!(" Sent {n} queued work-attribution event{}.", if n == 1 { "" } else { "s" })
+        }
+        Ok(attribution::Flush::Discarded(n)) => {
+            format!(" Discarded {n} queued work-attribution events (turned off for your organization).")
+        }
+        Ok(_) => String::new(),
+        Err(e) => format!(" Work-attribution events stay queued ({e})."),
+    }
+}
+
+fn require_login(state_dir: &std::path::Path, what: &str) -> Option<Enrollment> {
+    let e = Enrollment::load(state_dir);
+    if e.is_none() {
+        eprintln!(
+            "agentlens: not logged in. {what} sends data to your organization, so log in first:\n  \
+             agentlens login --token <token> --server <api url>\nNothing was changed."
+        );
+    }
+    e
+}
+
+fn telemetry_cmd(action: TelemetryAction) -> anyhow::Result<ExitCode> {
+    let env = Env::from_system()?;
+    let path = claude_settings::user_settings_path(&env.home);
+    match action {
+        TelemetryAction::Headers => {
+            println!("{}", telemetry::headers_json(&env.state_dir));
+            Ok(ExitCode::SUCCESS)
+        }
+        TelemetryAction::Enable => {
+            let Some(enrollment) = require_login(&env.state_dir, "Telemetry") else {
+                return Ok(ExitCode::from(2));
+            };
+            // Load first: an invalid settings file is refused before a token is created.
+            let mut settings = claude_settings::SettingsFile::load(&path)?;
+            let keys = Keys::load_or_create(&env.state_dir)?;
+            let token = match client::Client::new(&enrollment.server, &enrollment.token)?
+                .otlp_token(&keys.device_id)
+            {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("agentlens: could not get a telemetry token: {e}\nNothing was changed.");
+                    return Ok(ExitCode::from(1));
+                }
+            };
+            let out = telemetry::apply(&mut settings, &env.state_dir, token)?;
+            println!(
+                "Claude Code telemetry {} for {} in {}.",
+                if out.was_enabled { "re-enabled" } else { "enabled" },
+                enrollment.org_name.as_deref().unwrap_or("your organization"),
+                path.display()
+            );
+            if out.changed.is_empty() {
+                println!("  Settings were already up to date.");
+            }
+            for c in &out.changed {
+                println!("  set {c}");
+            }
+            if let Some(b) = out.backup {
+                println!("  Backup of the previous file: {}", b.display());
+            }
+            println!(
+                "  The token is kept in {} (not in the Claude Code settings).",
+                env.state_dir.join(telemetry::STATE_FILE).display()
+            );
+            println!("\n{}", telemetry::DATA_NOTICE);
+            println!(
+                "\nApplies to Claude Code sessions started from now on. Undo with `agentlens telemetry disable`."
+            );
+            warn_managed_telemetry();
+            Ok(ExitCode::SUCCESS)
+        }
+        TelemetryAction::Disable => {
+            let mut settings = claude_settings::SettingsFile::load(&path)?;
+            match telemetry::restore(&mut settings, &env.state_dir)? {
+                None => {
+                    println!("Telemetry was not enabled by AgentLens; nothing changed.");
+                    Ok(ExitCode::SUCCESS)
+                }
+                Some(restored) => {
+                    println!("Claude Code telemetry to your organization is off. In {}:", path.display());
+                    for r in restored {
+                        println!("  {r}");
+                    }
+                    println!("An owner can revoke this device's telemetry token in Settings → Integrations.");
+                    Ok(ExitCode::SUCCESS)
+                }
+            }
+        }
+        TelemetryAction::Status => {
+            let settings = claude_settings::SettingsFile::load(&path)?;
+            match telemetry::TelemetryState::load(&env.state_dir) {
+                Some(st) if telemetry::settings_match(&settings, &st) => {
+                    println!(
+                        "Claude Code telemetry: on, sending to {} (enabled {}).",
+                        st.metrics_endpoint.trim_end_matches("/otlp/v1/metrics"),
+                        st.enabled_at
+                    );
+                    println!("  Prompt, response and tool-content logging: off.");
+                }
+                Some(_) => println!(
+                    "Claude Code telemetry: enabled by AgentLens, but {} no longer has the settings. Run `agentlens telemetry enable` again.",
+                    path.display()
+                ),
+                None => println!(
+                    "Claude Code telemetry: not sent to your organization. Turn on with `agentlens telemetry enable`."
+                ),
+            }
+            for k in telemetry::CONTENT_SWITCHES {
+                if settings.env_value(k).as_deref() == Some("1") {
+                    println!(
+                        "  Warning: {k}=1 in {} (the AgentLens server drops that content anyway).",
+                        path.display()
+                    );
+                }
+            }
+            warn_managed_telemetry();
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+/// Managed settings win over user settings: say so when they configure telemetry themselves.
+fn warn_managed_telemetry() {
+    let p = claude_settings::managed_settings_path();
+    if let Ok(m) = claude_settings::SettingsFile::load(&p)
+        && m.env()
+            .is_some_and(|e| e.keys().any(|k| k.starts_with("OTEL_") || k == "CLAUDE_CODE_ENABLE_TELEMETRY"))
+    {
+        println!("  Note: {} also sets telemetry; managed settings take precedence over yours.", p.display());
+    }
+}
+
+fn attribution_cmd(action: AttributionAction) -> anyhow::Result<ExitCode> {
+    let env = Env::from_system()?;
+    let path = claude_settings::user_settings_path(&env.home);
+    match action {
+        AttributionAction::Enable => {
+            let Some(enrollment) = require_login(&env.state_dir, "Work attribution") else {
+                return Ok(ExitCode::from(2));
+            };
+            let mut settings = claude_settings::SettingsFile::load(&path)?;
+            let cfg = match attribution::refresh_org_config(&enrollment, &env.state_dir) {
+                Ok(c) => c,
+                Err(e) => {
+                    eprintln!(
+                        "agentlens: could not read your organization's settings: {e:#}\nNothing was changed."
+                    );
+                    return Ok(ExitCode::from(1));
+                }
+            };
+            if !cfg.attribution.enabled {
+                eprintln!(
+                    "agentlens: work attribution is turned off for {}. An owner turns it on in Settings → Work attribution.\nNothing was changed.",
+                    enrollment.org_name.as_deref().unwrap_or("your organization")
+                );
+                return Ok(ExitCode::from(2));
+            }
+            let changed = attribution::install_hook(&mut settings)?;
+            let backup = if changed { settings.save()? } else { None };
+            if changed {
+                println!("Work attribution enabled: added a SessionStart hook to {}.", path.display());
+                println!("  Runs: {}", claude_settings::self_command("hook session-start")?);
+            } else {
+                println!("Work attribution: the hook was already installed in {}.", path.display());
+            }
+            if let Some(b) = backup {
+                println!("  Backup of the previous file: {}", b.display());
+            }
+            println!("  Company code locations: {}", cfg.attribution.patterns.join(", "));
+            println!("\n{}", attribution::NOTICE);
+            println!(
+                "\nUndo with `agentlens attribution disable`. See your own numbers with `agentlens usage --me`."
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        AttributionAction::Disable => {
+            let mut settings = claude_settings::SettingsFile::load(&path)?;
+            if attribution::remove_hook(&mut settings) {
+                settings.save()?;
+                println!(
+                    "Work attribution disabled: removed the AgentLens hook from {}. Other hooks were left alone.",
+                    path.display()
+                );
+            } else {
+                println!("The AgentLens hook was not installed; nothing changed.");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        AttributionAction::Status => {
+            let settings = claude_settings::SettingsFile::load(&path)?;
+            let installed = attribution::hook_installed(&settings);
+            let cfg = attribution::load_org_config(&env.state_dir).unwrap_or_default();
+            println!(
+                "Work attribution: hook {} in {}; organization setting {}.",
+                if installed { "installed" } else { "not installed" },
+                path.display(),
+                if cfg.attribution.enabled { "on" } else { "off (or not fetched yet)" }
+            );
+            let n = attribution::queued(&env.state_dir).len();
+            println!("  Queued events waiting to be sent: {n}");
+            Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+fn usage_cmd(me: bool, json: bool) -> anyhow::Result<ExitCode> {
+    if !me {
+        eprintln!("agentlens: use `agentlens usage --me` to see your own numbers.");
+        return Ok(ExitCode::from(2));
+    }
+    let env = Env::from_system()?;
+    let Some(enrollment) = require_login(&env.state_dir, "`usage --me`") else {
+        return Ok(ExitCode::from(2));
+    };
+    let keys = Keys::load_or_create(&env.state_dir)?;
+    let v = match client::Client::new(&enrollment.server, &enrollment.token)?.usage_me(&keys.device_id) {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("agentlens: {e}");
+            return Ok(ExitCode::from(1));
+        }
+    };
+    if json {
+        println!("{}", serde_json::to_string_pretty(&v)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    print!("{}", render_usage_me(&v));
+    Ok(ExitCode::SUCCESS)
+}
+
+fn render_usage_me(v: &serde_json::Value) -> String {
+    use std::fmt::Write;
+    let mut s = String::new();
+    let f = |k: &str| v.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+    let _ = writeln!(
+        s,
+        "Your Claude Code usage ({}), as {} sees it:",
+        v["period"].as_str().unwrap_or("this month"),
+        v["org_name"].as_str().unwrap_or("your organization")
+    );
+    if let Some(p) = v["person"].as_str() {
+        let _ = writeln!(s, "  Person:    {p}");
+    }
+    let _ = writeln!(s, "  Spend:     ${:.2}", f("cost_usd"));
+    let _ = writeln!(s, "  Sessions:  {}", f("sessions") as u64);
+    let _ = writeln!(s, "  Tokens:    {} in / {} out", f("input_tokens") as u64, f("output_tokens") as u64);
+    if let Some(a) = v.get("attribution").and_then(serde_json::Value::as_object) {
+        let _ = writeln!(s, "  Work attribution (share of spend):");
+        for k in ["company", "personal", "no_repo", "unattributed"] {
+            let pct = a.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+            let _ = writeln!(s, "    {k:<13} {pct:>5.1}%");
+        }
+    } else {
+        let _ = writeln!(s, "  Work attribution: not enabled for your organization.");
+    }
+    if let Some(n) = v["note"].as_str() {
+        let _ = writeln!(s, "  {n}");
+    }
+    s
 }

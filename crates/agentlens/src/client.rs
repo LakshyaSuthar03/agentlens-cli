@@ -1,9 +1,10 @@
-//! HTTP client for the AgentLens API. This is the only networking code in the collector, and it
-//! only runs for `agentlens login` and `agentlens scan --upload`.
+//! HTTP client for the AgentLens API. This is the only networking code in the collector. It runs
+//! only for commands that talk to your organization: `login`, `scan --upload`, `telemetry enable`,
+//! `attribution enable`, `usage --me`, and the Claude Code hook sending queued attribution events.
 
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Placeholder until the production domain exists. Override with `agentlens login --server`.
 pub const DEFAULT_SERVER: &str = "https://api.agentlens.example";
@@ -56,6 +57,38 @@ pub struct UploadResult {
     /// The same (device_id, scanned_at) was uploaded before; nothing new was stored.
     #[serde(default)]
     pub duplicate: bool,
+}
+
+/// Organization settings the collector caches locally (`org-config.json`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OrgConfig {
+    #[serde(default)]
+    pub attribution: AttributionConfig,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AttributionConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Company code locations, e.g. `github.com/acme/*`.
+    #[serde(default)]
+    pub patterns: Vec<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct OtlpToken {
+    pub token: String,
+    pub metrics_endpoint: String,
+    pub logs_endpoint: String,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct AttributionResult {
+    #[serde(default)]
+    pub accepted: u64,
+    /// The organization has work attribution turned off; events were discarded.
+    #[serde(default)]
+    pub disabled: bool,
 }
 
 /// Normalize and check a server URL: https everywhere, plain http only for loopback (dev).
@@ -144,6 +177,80 @@ impl Client {
             return Err(Self::map_status(status, &body));
         }
         serde_json::from_str(&body).map_err(|e| ApiError::Server(status, format!("unexpected response: {e}")))
+    }
+
+    fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
+        let mut resp = self
+            .agent
+            .get(&format!("{}{path}", self.server))
+            .header("Authorization", &format!("Bearer {}", self.token))
+            .call()
+            .map_err(|e| self.unreachable(e))?;
+        let status = resp.status().as_u16();
+        let body = resp.body_mut().read_to_string().unwrap_or_default();
+        if !(200..300).contains(&status) {
+            return Err(Self::map_status(status, &body));
+        }
+        serde_json::from_str(&body).map_err(|e| ApiError::Server(status, format!("unexpected response: {e}")))
+    }
+
+    fn post_json<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<T, ApiError> {
+        let mut resp = self
+            .agent
+            .post(&format!("{}{path}", self.server))
+            .header("Authorization", &format!("Bearer {}", self.token))
+            .send_json(body)
+            .map_err(|e| self.unreachable(e))?;
+        let status = resp.status().as_u16();
+        let text = resp.body_mut().read_to_string().unwrap_or_default();
+        if !(200..300).contains(&status) {
+            return Err(Self::map_status(status, &text));
+        }
+        serde_json::from_str(&text).map_err(|e| ApiError::Server(status, format!("unexpected response: {e}")))
+    }
+
+    /// Organization settings the collector needs locally (work attribution patterns).
+    pub fn org_config(&self) -> Result<OrgConfig, ApiError> {
+        self.get_json("/api/v1/ingest/config")
+    }
+
+    /// Create a telemetry (OTLP) ingest token for this device. Returned once.
+    pub fn otlp_token(&self, device_id: &str) -> Result<OtlpToken, ApiError> {
+        self.post_json("/api/v1/ingest/otlp-token", &serde_json::json!({ "device_id": device_id }))
+    }
+
+    /// Send queued work-attribution events (idempotent per session id on the server).
+    pub fn attribution(
+        &self,
+        device_id: &str,
+        events: &[serde_json::Value],
+    ) -> Result<AttributionResult, ApiError> {
+        self.post_json(
+            "/api/v1/ingest/attribution",
+            &serde_json::json!({ "device_id": device_id, "events": events }),
+        )
+    }
+
+    /// This device's person's own usage numbers (self-service transparency).
+    pub fn usage_me(&self, device_id: &str) -> Result<serde_json::Value, ApiError> {
+        self.get_json(&format!("/api/v1/ingest/usage/me?device_id={device_id}"))
+    }
+
+    /// Short timeouts for the Claude Code hook: never hang around when the server is away.
+    pub fn with_short_timeouts(mut self) -> Client {
+        self.agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_connect(Some(Duration::from_secs(2)))
+            .timeout_global(Some(Duration::from_secs(4)))
+            .max_redirects(0)
+            .user_agent(format!("agentlens-collector/{}", env!("CARGO_PKG_VERSION")))
+            .build()
+            .into();
+        self
     }
 
     /// Upload a redacted snapshot.
