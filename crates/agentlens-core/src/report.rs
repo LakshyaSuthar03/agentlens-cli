@@ -1,5 +1,5 @@
 //! Human-readable terminal report. Colours are stripped automatically when stdout is not a
-//! terminal (via `anstream`).
+//! terminal (the CLI prints through `anstream`).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -177,7 +177,7 @@ pub fn headline(snap: &Snapshot) -> String {
     let ai: Vec<&Agent> = snap.agents.iter().filter(|a| a.category == ToolCategory::AiTool).collect();
     let installed = ai.iter().filter(|a| a.installed).count();
     let config_only = ai.len() - installed;
-    let mut parts = vec![format!("{}", plural(installed, "AI tool installed", "AI tools installed"))];
+    let mut parts = vec![plural(installed, "AI tool installed", "AI tools installed")];
     if config_only > 0 {
         let more = if installed > 0 { "more " } else { "" };
         parts.push(format!("{config_only} {more}with config files"));

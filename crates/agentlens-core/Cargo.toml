@@ -11,7 +11,6 @@ publish.workspace = true
 name = "agentlens_core"
 
 [dependencies]
-anstream.workspace = true
 anyhow.workspace = true
 dirs.workspace = true
 gethostname.workspace = true
