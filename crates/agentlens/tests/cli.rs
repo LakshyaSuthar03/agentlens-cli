@@ -444,3 +444,68 @@ fn upload_errors_are_clear() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("could not reach"));
 }
+
+// ---------------------------------------------------------------------------------------------
+// schedule + quiet (scheduled) runs
+
+#[test]
+fn schedule_requires_login_and_reports_off() {
+    let state = tempfile::tempdir().unwrap();
+    let out = run(&["schedule", "install"], state.path());
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not logged in"));
+    assert!(!state.path().join("schedule.json").exists());
+    let status = run(&["schedule", "status"], state.path());
+    assert!(status.status.success());
+    assert!(String::from_utf8_lossy(&status.stdout).contains("Scheduled scans: off"));
+    let rm = run(&["schedule", "remove"], state.path());
+    assert!(String::from_utf8_lossy(&rm.stdout).contains("were not installed"));
+}
+
+#[test]
+fn quiet_upload_does_nothing_when_not_logged_in() {
+    let state = tempfile::tempdir().unwrap();
+    let out = run(&["scan", "--upload", "--quiet"], state.path());
+    assert!(out.status.success());
+    assert!(out.stdout.is_empty() && out.stderr.is_empty());
+    let log = std::fs::read_to_string(state.path().join("agentlens.log")).unwrap();
+    assert!(log.trim_end().ends_with("skipped: not logged in"), "{log}");
+}
+
+#[test]
+fn quiet_upload_logs_and_sends_the_scheduled_flag() {
+    let state = tempfile::tempdir().unwrap();
+    let (url, log) =
+        fake_api(|_, _| (201, r#"{"org_name":"Acme Corp","snapshot_id":"s1","duplicate":false}"#.into()));
+    enroll(state.path(), &url);
+
+    let out = run(&["scan", "--upload", "--quiet"], state.path());
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.stdout.is_empty(), "quiet prints nothing");
+    let file = std::fs::read_to_string(state.path().join("agentlens.log")).unwrap();
+    assert!(file.trim_end().ends_with("Uploaded to Acme Corp."), "{file}");
+    let first: serde_json::Value = serde_json::from_str(&log.lock().unwrap()[0].body).unwrap();
+    assert_eq!(first["device"]["scheduled"], false);
+    assert!(common::schema_validator().is_valid(&first));
+
+    // With a schedule marker present, snapshots report scheduled = true.
+    std::fs::write(
+        state.path().join("schedule.json"),
+        r#"{"method":"cron","interval":"daily","installed_at":"2026-12-05T10:00:00Z","command":"agentlens scan --upload --quiet","files":[]}"#,
+    )
+    .unwrap();
+    assert!(run(&["scan", "--upload", "--quiet"], state.path()).status.success());
+    let second: serde_json::Value = serde_json::from_str(&log.lock().unwrap()[1].body).unwrap();
+    assert_eq!(second["device"]["scheduled"], true);
+    assert!(common::schema_validator().is_valid(&second));
+}
+
+#[test]
+fn quiet_upload_failure_is_logged() {
+    let state = tempfile::tempdir().unwrap();
+    enroll(state.path(), "http://127.0.0.1:9");
+    let out = run(&["scan", "--upload", "--quiet"], state.path());
+    assert_eq!(out.status.code(), Some(1));
+    let file = std::fs::read_to_string(state.path().join("agentlens.log")).unwrap();
+    assert!(file.contains("failed: upload failed: could not reach"), "{file}");
+}

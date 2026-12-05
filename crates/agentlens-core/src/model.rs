@@ -115,6 +115,9 @@ pub struct Device {
     pub os: Os,
     pub hostname_hash: String,
     pub user_hint: Option<String>,
+    /// `agentlens schedule` is installed on this device (optional; added in collector 0.3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -18,7 +18,8 @@
         "device_id": { "type": "string", "format": "uuid", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" },
         "os": { "enum": ["macos", "linux", "windows"] },
         "hostname_hash": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
-        "user_hint": { "type": ["string", "null"], "description": "git config user.email, if set" }
+        "user_hint": { "type": ["string", "null"], "description": "git config user.email, if set" },
+        "scheduled": { "type": "boolean", "description": "Optional (collector 0.3+): `agentlens schedule` is installed on this device" }
       }
     },
     "agents": { "type": "array", "items": { "$ref": "#/$defs/agent" } },

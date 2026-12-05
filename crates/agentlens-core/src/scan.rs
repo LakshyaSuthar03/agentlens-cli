@@ -286,6 +286,7 @@ pub fn scan(env: &Env, keys: &Keys, reg: &Registry, opts: &ScanOptions) -> ScanO
             os: env.os,
             hostname_hash: keys.hostname_hash(&env.hostname),
             user_hint: if opts.include_user_hint { env.user_hint.clone() } else { None },
+            scheduled: None,
         },
         agents,
         mcp_servers: servers,
