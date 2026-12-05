@@ -163,6 +163,21 @@ mod tests {
     }
 
     #[test]
+    fn hosting_providers_match_the_shared_json() {
+        // The API reads packages/schema/hosting-providers.json; both lists must stay identical.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../packages/schema/hosting-providers.json");
+        let shared: Vec<serde_json::Value> =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let ours: Vec<serde_json::Value> = Registry::bundled()
+            .hosting_providers
+            .iter()
+            .map(|p| serde_json::json!({"suffix": p.suffix, "name": p.name}))
+            .collect();
+        assert_eq!(ours, shared, "update packages/schema/hosting-providers.json to match registry.toml");
+    }
+
+    #[test]
     fn project_paths_are_relative() {
         for t in &Registry::bundled().tool {
             for c in t.config.iter().filter(|c| c.scope == Scope::Project) {
