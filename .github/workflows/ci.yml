@@ -30,6 +30,10 @@ jobs:
         run: |
           cargo fmt --all --check
           shellcheck install/install.sh
+          # Release substitution must not break the installer's placeholder guard.
+          sed "s|__AGENTLENS_REPO__|acme/agentlens-cli|g" install/install.sh > /tmp/i.sh
+          test "$(AGENTLENS_PRINT_BASE=1 sh /tmp/i.sh)" = "https://github.com/acme/agentlens-cli/releases/latest/download"
+          if sh install/install.sh 2>/dev/null; then echo "unsubstituted install.sh must refuse"; exit 1; fi
           sudo apt-get update && sudo apt-get install -y strace
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --locked

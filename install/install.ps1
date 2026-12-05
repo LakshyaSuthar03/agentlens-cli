@@ -13,22 +13,31 @@
 #                             copies: <owner>/agentlens-cli)
 #   AGENTLENS_DOWNLOAD_BASE   alternative base URL or local folder with the archives and SHA256SUMS
 #   AGENTLENS_NO_MODIFY_PATH  set to 1 to leave the user PATH unchanged
+#   AGENTLENS_PRINT_BASE      set to 1 to print the download location that would be used, then exit
 
 function Install-AgentLens {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
 
     $repo = if ($env:AGENTLENS_REPO) { $env:AGENTLENS_REPO } else { '__AGENTLENS_REPO__' }
+    # Release builds substitute the repo placeholder above with the real repo; this copy
+    # is split in two so the check below still recognises an unfilled placeholder.
+    $placeholder = '__AGENTLENS_' + 'REPO__'
     $version = if ($env:AGENTLENS_VERSION) { $env:AGENTLENS_VERSION } else { 'latest' }
     $installDir = if ($env:AGENTLENS_INSTALL_DIR) { $env:AGENTLENS_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\agentlens' }
 
     if ($env:AGENTLENS_DOWNLOAD_BASE) {
         $base = $env:AGENTLENS_DOWNLOAD_BASE.TrimEnd('/', '\')
     } else {
-        if (-not $repo -or $repo -like '*__AGENTLENS_REPO__*') {
+        if (-not $repo -or $repo -eq $placeholder) {
             throw 'No download source configured; set AGENTLENS_REPO=owner/name'
         }
         $base = if ($version -eq 'latest') { "https://github.com/$repo/releases/latest/download" } else { "https://github.com/$repo/releases/download/$version" }
+    }
+
+    if ($env:AGENTLENS_PRINT_BASE -eq '1') {
+        Write-Output $base
+        return
     }
 
     $arch = $env:PROCESSOR_ARCHITECTURE

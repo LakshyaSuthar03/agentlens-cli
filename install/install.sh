@@ -13,6 +13,7 @@
 #                            <owner>/agentlens-cli)
 #   AGENTLENS_DOWNLOAD_BASE  alternative base URL or local directory holding the archives
 #                            and SHA256SUMS (mirrors, testing)
+#   AGENTLENS_PRINT_BASE=1   print the download location that would be used, then exit
 #
 # Everything runs inside main(), so a partially downloaded script does nothing.
 
@@ -86,20 +87,28 @@ sha256_of() {
 
 main() {
 	repo="${AGENTLENS_REPO:-__AGENTLENS_REPO__}"
+	# Release builds substitute the repo placeholder above with the real repo; this
+	# copy is split in two so the check below still recognises an unfilled placeholder.
+	placeholder="__AGENTLENS_""REPO__"
 	version="${AGENTLENS_VERSION:-latest}"
 	install_dir="${AGENTLENS_INSTALL_DIR:-$HOME/.local/bin}"
 
 	if [ -n "${AGENTLENS_DOWNLOAD_BASE:-}" ]; then
 		base="${AGENTLENS_DOWNLOAD_BASE%/}"
 	else
-		case "$repo" in
-		*__AGENTLENS_REPO__* | "") err "no download source configured; set AGENTLENS_REPO=owner/name" ;;
-		esac
+		if [ -z "$repo" ] || [ "$repo" = "$placeholder" ]; then
+			err "no download source configured; set AGENTLENS_REPO=owner/name"
+		fi
 		if [ "$version" = "latest" ]; then
 			base="https://github.com/$repo/releases/latest/download"
 		else
 			base="https://github.com/$repo/releases/download/$version"
 		fi
+	fi
+
+	if [ -n "${AGENTLENS_PRINT_BASE:-}" ]; then
+		printf '%s\n' "$base"
+		return 0
 	fi
 
 	need tar || err "tar is required"
