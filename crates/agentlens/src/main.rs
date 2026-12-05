@@ -3,11 +3,11 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 
-use agentlens::env::Env;
-use agentlens::registry::Registry;
-use agentlens::scan::{self, ScanOptions};
-use agentlens::state::Keys;
-use agentlens::{COLLECTOR_VERSION, report};
+use agentlens_core::env::Env;
+use agentlens_core::registry::Registry;
+use agentlens_core::scan::{self, ScanOptions};
+use agentlens_core::state::{Enrollment, Keys};
+use agentlens_core::{COLLECTOR_VERSION, report};
 
 #[derive(Parser)]
 #[command(
@@ -30,8 +30,8 @@ enum Cmd {
         /// Print exactly what an upload would contain, without uploading.
         #[arg(long)]
         dry_run: bool,
-        /// Upload the redacted snapshot to your organization.
-        #[arg(long)]
+        /// Upload the redacted snapshot to your organization (requires `agentlens login`).
+        #[arg(long, conflicts_with_all = ["dry_run", "json"])]
         upload: bool,
         /// Directories to search for project configs (default: your home directory).
         #[arg(long, num_args = 1.., value_name = "PATH")]
@@ -51,11 +51,17 @@ enum Cmd {
         #[arg(long, conflicts_with = "dry_run")]
         summary: bool,
     },
-    /// Store an organization enrollment token (from the dashboard).
+    /// Enroll this device in your organization with a token from the dashboard.
     Login {
+        /// Enrollment token (Settings → Enrollment tokens in the dashboard).
         #[arg(long)]
         token: String,
+        /// AgentLens API URL. http:// is accepted only for localhost (development).
+        #[arg(long, default_value = client::DEFAULT_SERVER)]
+        server: String,
     },
+    /// Remove this device's enrollment token. Scans stay fully local afterwards.
+    Logout,
     /// Install or remove a daily background scan.
     Schedule {
         #[command(subcommand)]
@@ -71,6 +77,8 @@ enum ScheduleAction {
     Remove,
 }
 
+mod client;
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(cli) {
@@ -85,32 +93,40 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.command {
         Cmd::Version => {
-            println!("agentlens {COLLECTOR_VERSION} (snapshot schema v{})", agentlens::SCHEMA_VERSION);
+            println!("agentlens {COLLECTOR_VERSION} (snapshot schema v{})", agentlens_core::SCHEMA_VERSION);
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Login { .. } => {
-            eprintln!(
-                "agentlens login is not available in this build yet (planned for the next release). Nothing was stored or sent."
-            );
-            Ok(ExitCode::from(2))
+        Cmd::Login { token, server } => login(&token, &server),
+        Cmd::Logout => {
+            let env = Env::from_system()?;
+            if Enrollment::remove(&env.state_dir)? {
+                println!("Logged out. This device is no longer enrolled; scans stay local.");
+            } else {
+                println!("This device was not logged in.");
+            }
+            Ok(ExitCode::SUCCESS)
         }
         Cmd::Schedule { .. } => {
             eprintln!("agentlens schedule is not available in this build yet. Nothing was installed.");
             Ok(ExitCode::from(2))
         }
         Cmd::Scan { json, dry_run, upload, roots, depth, no_projects, version_check, summary } => {
-            if upload {
-                eprintln!("Upload is not available in this build (local-only collector). Nothing was sent.");
+            let mut env = Env::from_system()?;
+            let enrollment = Enrollment::load(&env.state_dir);
+            if upload && enrollment.is_none() {
+                eprintln!(
+                    "agentlens: not logged in. Get an enrollment token from the dashboard and run:\n  \
+                     agentlens login --token <token> --server <api url>\nNothing was scanned or sent."
+                );
                 return Ok(ExitCode::from(2));
             }
-            let mut env = Env::from_system()?;
             env.exec_versions = version_check;
             let keys = Keys::load_or_create(&env.state_dir)?;
             // The git email is personal data: only looked up and included once the device is
             // enrolled in an organization (`agentlens login`).
-            let enrolled = agentlens::state::is_enrolled(&env.state_dir);
+            let enrolled = agentlens_core::state::is_enrolled(&env.state_dir);
             if enrolled {
-                env.user_hint = agentlens::env::git_user_email();
+                env.user_hint = agentlens_core::env::git_user_email();
             }
             // Default to the home directory so results don't depend on where the command runs.
             let roots = if no_projects {
@@ -124,6 +140,12 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             let reg = Registry::bundled();
             let out = scan::scan(&env, &keys, reg, &opts);
 
+            if upload {
+                let enrollment = enrollment.expect("checked above");
+                print!("{}", report::Summary::from_snapshot(&out.snapshot).render());
+                println!();
+                return upload_snapshot(&enrollment, &out.snapshot);
+            }
             if summary {
                 let sum = report::Summary::from_snapshot(&out.snapshot);
                 if json {
@@ -145,6 +167,65 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 anstream::print!("{}", report::render(&out, reg, &env));
             }
             Ok(ExitCode::SUCCESS)
+        }
+    }
+}
+
+fn login(token: &str, server: &str) -> anyhow::Result<ExitCode> {
+    let env = Env::from_system()?;
+    let client = match client::Client::new(server, token.trim()) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("agentlens: {e}");
+            return Ok(ExitCode::from(2));
+        }
+    };
+    match client.whoami() {
+        Ok(who) => {
+            Enrollment {
+                token: token.trim().to_string(),
+                server: client.server().to_string(),
+                org_name: Some(who.org_name.clone()),
+                org_id: Some(who.org_id),
+            }
+            .save(&env.state_dir)?;
+            println!("Logged in to {} ({}).", who.org_name, client.server());
+            println!("Run `agentlens scan --upload` to send this device's first scan.");
+            println!("Uploads include your git email (if set) so your team can identify this device.");
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(e) => {
+            eprintln!("agentlens: login failed: {e}");
+            eprintln!("Nothing was stored.");
+            Ok(ExitCode::from(1))
+        }
+    }
+}
+
+fn upload_snapshot(
+    enrollment: &Enrollment,
+    snapshot: &agentlens_core::model::Snapshot,
+) -> anyhow::Result<ExitCode> {
+    let client = match client::Client::new(&enrollment.server, &enrollment.token) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("agentlens: {e}");
+            return Ok(ExitCode::from(2));
+        }
+    };
+    let body = serde_json::to_value(snapshot)?;
+    match client.upload(&body) {
+        Ok(r) if r.duplicate => {
+            println!("Already uploaded to {} (same scan as before); nothing new was stored.", r.org_name);
+            Ok(ExitCode::SUCCESS)
+        }
+        Ok(r) => {
+            println!("Uploaded to {}.", r.org_name);
+            Ok(ExitCode::SUCCESS)
+        }
+        Err(e) => {
+            eprintln!("agentlens: upload failed: {e}");
+            Ok(ExitCode::from(1))
         }
     }
 }

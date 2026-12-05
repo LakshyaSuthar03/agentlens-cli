@@ -1,14 +1,15 @@
 //! End-to-end scans of the macOS, Linux and Windows fixture trees.
 
+#[path = "../../../tests/common/mod.rs"]
 mod common;
 
-use agentlens::env::{Env, Os};
-use agentlens::model::{PermissionMode, Scope, Severity, Snapshot, ToolCategory, Transport};
-use agentlens::registry::Registry;
-use agentlens::scan::{self, ScanOptions};
-use agentlens::state::Keys;
+use agentlens_core::env::{Env, Os};
+use agentlens_core::model::{PermissionMode, Scope, Severity, Snapshot, ToolCategory, Transport};
+use agentlens_core::registry::Registry;
+use agentlens_core::scan::{self, ScanOptions};
+use agentlens_core::state::Keys;
 
-fn agent<'a>(s: &'a Snapshot, tool: &str) -> &'a agentlens::model::Agent {
+fn agent<'a>(s: &'a Snapshot, tool: &str) -> &'a agentlens_core::model::Agent {
     s.agents.iter().find(|a| a.tool == tool).unwrap_or_else(|| panic!("agent {tool} missing"))
 }
 
@@ -63,7 +64,7 @@ fn linux_fixture() {
     let gemini = agent(s, "gemini_cli");
     assert!(gemini.installed);
     assert_eq!(gemini.version.as_deref(), Some("0.9.0"), "from the npm package.json, without executing");
-    assert!(s.agents.iter().all(|a| a.account_type == agentlens::model::AccountType::Unknown));
+    assert!(s.agents.iter().all(|a| a.account_type == agentlens_core::model::AccountType::Unknown));
 
     // 16 servers: node_modules and too-deep projects are skipped.
     assert_eq!(s.mcp_servers.len(), 16, "{:#?}", s.mcp_servers.iter().map(|m| &m.name).collect::<Vec<_>>());
@@ -368,7 +369,7 @@ fn user_hint_only_when_requested_for_enrolled_devices() {
 
 #[test]
 fn headline_separates_installed_from_config_only() {
-    use agentlens::model::{AccountType, Agent};
+    use agentlens_core::model::{AccountType, Agent};
     let mut snap = common::scan_fixture(Os::Linux, "linux").snapshot;
     let mk = |tool: &str, installed: bool| Agent {
         tool: tool.into(),
@@ -388,18 +389,18 @@ fn headline_separates_installed_from_config_only() {
         vec![mk("claude_code", true), mk("cursor", false), mk("windsurf", false), mk("codex_cli", false)];
     let plain = |s: String| s.replace("\u{1b}[1m", "").replace("\u{1b}[0m", "");
     assert_eq!(
-        plain(agentlens::report::headline(&snap)),
+        plain(agentlens_core::report::headline(&snap)),
         "AgentLens scan · 1 AI tool installed · 3 more with config files · 3 MCP servers · 0 findings"
     );
     snap.agents = vec![mk("cursor", false)];
     snap.mcp_servers.truncate(1);
     assert_eq!(
-        plain(agentlens::report::headline(&snap)),
+        plain(agentlens_core::report::headline(&snap)),
         "AgentLens scan · 0 AI tools installed · 1 with config files · 1 MCP server · 0 findings"
     );
     snap.agents = vec![mk("claude_code", true), mk("codex_cli", true)];
     assert_eq!(
-        plain(agentlens::report::headline(&snap)),
+        plain(agentlens_core::report::headline(&snap)),
         "AgentLens scan · 2 AI tools installed · 1 MCP server · 0 findings"
     );
 }
@@ -449,13 +450,13 @@ fn shared_project_file_is_grouped_for_humans_but_not_in_json() {
         .collect();
     assert_eq!(json_hits, vec!["claude_code", "github_copilot"]);
 
-    let text = agentlens::report::render(&out, Registry::bundled(), &env);
+    let text = agentlens_core::report::render(&out, Registry::bundled(), &env);
     let lines: Vec<&str> = text.lines().filter(|l| l.contains("Unpinned MCP package")).collect();
     assert_eq!(lines.len(), 1, "{text}");
     assert!(lines[0].contains("claude_code, github_copilot"), "{}", lines[0]);
     assert!(text.contains(" · 1 finding"), "{text}");
 
-    let summary = agentlens::report::Summary::from_snapshot(&out.snapshot);
+    let summary = agentlens_core::report::Summary::from_snapshot(&out.snapshot);
     assert_eq!(summary.findings_total, 1);
     assert_eq!(summary.mcp_servers, 1);
     assert_eq!(summary.findings_by_rule["UNPINNED_MCP_PACKAGE"], 1);
@@ -503,8 +504,8 @@ fn vscode_is_an_editor_unless_an_ai_extension_is_installed() {
         assert_eq!(vscode.category, *category, "{folders:?}");
         assert_eq!(vscode.ai_extensions, *extensions, "{folders:?}");
 
-        let head = strip_ansi(&agentlens::report::headline(&out.snapshot));
-        let text = strip_ansi(&agentlens::report::render(&out, Registry::bundled(), &env));
+        let head = strip_ansi(&agentlens_core::report::headline(&out.snapshot));
+        let text = strip_ansi(&agentlens_core::report::render(&out, Registry::bundled(), &env));
         if *category == ToolCategory::Editor {
             assert!(head.contains("0 AI tools installed"), "{head}");
             assert!(text.contains("\nEditors") && text.contains("no AI extension detected"), "{text}");
@@ -521,7 +522,7 @@ fn report_shows_dash_for_tools_without_a_permission_model() {
     let root = common::fixture_root("linux");
     let env = Env::fixture(Os::Linux, &root);
     let out = common::scan_fixture(Os::Linux, "linux");
-    let text = strip_ansi(&agentlens::report::render(&out, Registry::bundled(), &env));
+    let text = strip_ansi(&agentlens_core::report::render(&out, Registry::bundled(), &env));
     let row = |name: &str| {
         text.lines()
             .find(|l| l.trim_start().starts_with(name))

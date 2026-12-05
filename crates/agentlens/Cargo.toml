@@ -1,0 +1,26 @@
+[package]
+name = "agentlens"
+description = "AgentLens collector CLI: offline scan, plus login/upload to your organization."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+readme = "../../README.md"
+
+[[bin]]
+name = "agentlens"
+path = "src/main.rs"
+
+[dependencies]
+agentlens-core.workspace = true
+anstream.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+jsonschema.workspace = true
+tempfile.workspace = true

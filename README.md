@@ -5,7 +5,8 @@ machine, the MCP servers connected to them, and risky settings such as plain-tex
 auto-approve modes.
 
 It works **fully offline**. `agentlens scan` reads local config files, prints a report, and sends
-nothing anywhere.
+nothing anywhere. To send results to your organization's AgentLens dashboard, enroll the machine
+once with `agentlens login`, then run `agentlens scan --upload`.
 
 ```
 $ agentlens scan
@@ -55,10 +56,20 @@ aren't code-signed yet.
 | `agentlens scan --no-projects` | Only scan user-level and system-level config files. |
 | `agentlens scan --summary [--json]` | Print only counts: tools, MCP servers, and findings per rule and severity. No paths, names, hostnames or fingerprints, so it is safe to share. |
 | `agentlens scan --version-check` | Also run `<tool> --version` for tools on PATH. This is off by default (see below). |
+| `agentlens login --token <T> [--server <url>]` | Enroll this machine with a token from the dashboard. The token is checked against the server, then stored with mode 0600 in the state directory. Plain `http://` is accepted only for localhost (development). |
+| `agentlens scan --upload` | Scan, print the counts-only summary, then upload the redacted snapshot. On success it prints "Uploaded to <org>". |
+| `agentlens logout` | Remove the stored token. Scans stay local afterwards. |
 | `agentlens version` | Print the version. |
 
-`login`, `scan --upload` and `schedule install|remove` are reserved. In this release they print a
-message and exit with code 2 without doing anything.
+`schedule install|remove` is reserved: it prints a message and exits with code 2.
+
+Upload errors explain what to do:
+- not logged in
+- invalid or revoked token
+- server unreachable
+- snapshot rejected (unsupported schema version or invalid snapshot)
+- too large
+- rate limited
 
 ## What it looks at
 
@@ -151,15 +162,26 @@ is exactly what `agentlens scan --dry-run` prints. In particular:
   `git` isn't even run. `--summary` never includes it. When it is included, `--dry-run` says so:
   "Includes your git email so your team can identify this device."
 
-Local state (device id and install key) is stored in `$XDG_CONFIG_HOME/agentlens/state.json` or
-the platform's config directory. Override the location with `AGENTLENS_STATE_DIR`.
+Local state is stored in `$XDG_CONFIG_HOME/agentlens/` or the platform's config directory:
+- `state.json` holds the device id and install key.
+- `enrollment.json` holds the token and server URL, only after `login`.
+
+Both files have mode 0600. Override the location with `AGENTLENS_STATE_DIR`.
 
 ### No network access
 
-The binary has no networking code. No HTTP, socket, TLS or async-runtime crate is in its
-dependency graph. This is enforced by the `[bans]` list in [`deny.toml`](deny.toml) (`cargo deny`
-in CI) and by `tests/no_network.rs`. On Linux the tests also run a scan inside an empty network
-namespace and under `strace`.
+The collector is a Cargo workspace with two crates:
+
+- **`crates/agentlens-core`** contains all scanning, rules, redaction and the snapshot model. It
+  has **no networking code**: no HTTP, socket, TLS or async-runtime crate is in its dependency
+  graph. This is enforced by [`crates/agentlens-core/deny.toml`](crates/agentlens-core/deny.toml)
+  (`cargo deny` in CI) and by `crates/agentlens-core/tests/no_network_deps.rs`.
+- **`crates/agentlens`** is the CLI. It adds the HTTP client (`ureq` with rustls) used only by
+  `login` and `scan --upload`.
+
+A plain `agentlens scan` (and `--json`, `--dry-run`, `--summary`) makes no network calls, even on an
+enrolled machine. On Linux, `crates/agentlens/tests/no_network.rs` proves this by running scans
+inside an empty network namespace and under `strace`.
 
 The collector executes nothing by default. The only exceptions:
 - `git config --global user.email`, only on enrolled devices
@@ -168,9 +190,10 @@ The collector executes nothing by default. The only exceptions:
 ## Development
 
 ```
-cargo test                        # unit + fixture + CLI + no-network tests
-cargo clippy --all-targets -- -D warnings
-cargo deny check                  # needs cargo-deny
+cargo test --workspace            # unit + fixture + CLI + login/upload + no-network tests
+cargo clippy --workspace --all-targets -- -D warnings
+cargo deny --manifest-path crates/agentlens-core/Cargo.toml --config crates/agentlens-core/deny.toml check bans
+cargo deny --workspace --config deny.toml check licenses sources bans
 ```
 
 - `tests/fixtures/os/{linux,macos,windows}` hold fake machines. `Env::fixture` scans them on any

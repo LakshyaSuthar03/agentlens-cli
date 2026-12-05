@@ -4,13 +4,13 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use agentlens::env::{Env, Os};
-use agentlens::model::{AccountType, Agent, PermissionMode, Scope, Severity};
-use agentlens::registry::{ParserKind, Registry};
-use agentlens::rules::{self, RULES, RuleCtx};
-use agentlens::scan::Doc;
-use agentlens::state::Keys;
-use agentlens::template::Resolved;
+use agentlens_core::env::{Env, Os};
+use agentlens_core::model::{AccountType, Agent, PermissionMode, Scope, Severity};
+use agentlens_core::registry::{ParserKind, Registry};
+use agentlens_core::rules::{self, RULES, RuleCtx};
+use agentlens_core::scan::Doc;
+use agentlens_core::state::Keys;
+use agentlens_core::template::Resolved;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -33,16 +33,16 @@ struct Case {
 }
 
 fn dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rules")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/rules")
 }
 
-fn findings_for(case: &Case) -> Vec<agentlens::model::Finding> {
+fn findings_for(case: &Case) -> Vec<agentlens_core::model::Finding> {
     let keys = Keys::for_tests();
     let env = Env::fixture(Os::Linux, Path::new("/nonexistent"));
     if let Some(account) = case.account_type {
         let agent = Agent {
             tool: case.tool.clone(),
-            category: agentlens::model::ToolCategory::AiTool,
+            category: agentlens_core::model::ToolCategory::AiTool,
             ai_extensions: vec![],
             installed: true,
             version: None,

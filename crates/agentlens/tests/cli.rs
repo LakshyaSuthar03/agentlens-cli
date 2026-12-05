@@ -3,6 +3,7 @@
 //! cannot be pointed at a fixture. Library-level tests cover Windows (tests/os_fixtures.rs).
 #![cfg(unix)]
 
+#[path = "../../../tests/common/mod.rs"]
 mod common;
 
 use std::process::{Command, Output, Stdio};
@@ -72,13 +73,12 @@ fn device_id_is_stable_across_runs() {
 }
 
 #[test]
-fn upload_is_refused_and_sends_nothing() {
+fn upload_requires_login_and_sends_nothing() {
     let state = tempfile::tempdir().unwrap();
     let out = run(&["scan", "--upload"], state.path());
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("Nothing was sent"));
-    assert_eq!(run(&["login", "--token", "x"], state.path()).status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("not logged in"));
     assert_eq!(run(&["schedule", "install"], state.path()).status.code(), Some(2));
 }
 
@@ -269,4 +269,178 @@ fn git_email_included_once_enrolled() {
         .output()
         .unwrap();
     assert!(!String::from_utf8_lossy(&sum.stdout).contains("dev@acme.test"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// login / upload / logout against a minimal fake API server (std only).
+
+#[derive(Debug, Clone)]
+struct Recorded {
+    method: String,
+    path: String,
+    authorization: Option<String>,
+    body: String,
+}
+
+/// Serve canned responses on 127.0.0.1. `respond(method, path) -> (status, json body)`.
+fn fake_api(
+    respond: impl Fn(&str, &str) -> (u16, String) + Send + 'static,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<Recorded>>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log2 = log.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request_line = String::new();
+            if reader.read_line(&mut request_line).is_err() {
+                continue;
+            }
+            let mut parts = request_line.split_whitespace();
+            let method = parts.next().unwrap_or_default().to_string();
+            let path = parts.next().unwrap_or_default().to_string();
+            let (mut len, mut auth) = (0usize, None);
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let line = line.trim_end();
+                if line.is_empty() {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':') {
+                    match k.to_ascii_lowercase().as_str() {
+                        "content-length" => len = v.trim().parse().unwrap_or(0),
+                        "authorization" => auth = Some(v.trim().to_string()),
+                        _ => {}
+                    }
+                }
+            }
+            let mut body = vec![0u8; len];
+            reader.read_exact(&mut body).unwrap();
+            let (status, resp) = respond(&method, &path);
+            log2.lock().unwrap().push(Recorded {
+                method,
+                path,
+                authorization: auth,
+                body: String::from_utf8_lossy(&body).into_owned(),
+            });
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp}",
+                resp.len()
+            );
+        }
+    });
+    (url, log)
+}
+
+const WHOAMI: &str = r#"{"org_id":"11111111-1111-4111-8111-111111111111","org_name":"Acme Corp"}"#;
+
+#[test]
+fn login_stores_credentials_privately() {
+    let state = tempfile::tempdir().unwrap();
+    let (url, log) = fake_api(|_, _| (200, WHOAMI.into()));
+    let out = run(&["login", "--token", "al_enroll_abc", "--server", &url], state.path());
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Logged in to Acme Corp"));
+    let req = log.lock().unwrap()[0].clone();
+    assert_eq!((req.method.as_str(), req.path.as_str()), ("GET", "/api/v1/ingest/whoami"));
+    assert_eq!(req.authorization.as_deref(), Some("Bearer al_enroll_abc"));
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(state.path().join("enrollment.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["token"], "al_enroll_abc");
+    assert_eq!(saved["server"], url.as_str());
+    assert_eq!(saved["org_name"], "Acme Corp");
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(state.path().join("enrollment.json")).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+
+    let out = run(&["logout"], state.path());
+    assert!(out.status.success());
+    assert!(!state.path().join("enrollment.json").exists());
+}
+
+#[test]
+fn login_errors_are_clear_and_store_nothing() {
+    let state = tempfile::tempdir().unwrap();
+    // Revoked / invalid token.
+    let (url, _) = fake_api(|_, _| (401, r#"{"message":"invalid or revoked token"}"#.into()));
+    let out = run(&["login", "--token", "bad", "--server", &url], state.path());
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("invalid or has been revoked"));
+    // Server unreachable (nothing listens on port 9).
+    let out = run(&["login", "--token", "t", "--server", "http://127.0.0.1:9"], state.path());
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("could not reach"));
+    // Plain http to a non-local host is refused before any connection.
+    let out = run(&["login", "--token", "t", "--server", "http://api.example.com"], state.path());
+    assert_eq!(out.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("plain http"));
+    assert!(!state.path().join("enrollment.json").exists());
+}
+
+fn enroll(state: &std::path::Path, server: &str) {
+    std::fs::write(
+        state.join("enrollment.json"),
+        format!(r#"{{"token":"al_enroll_abc","server":"{server}","org_name":"Acme Corp"}}"#),
+    )
+    .unwrap();
+}
+
+#[test]
+fn upload_sends_the_snapshot_and_reports_the_org() {
+    let state = tempfile::tempdir().unwrap();
+    let (url, log) =
+        fake_api(|_, _| (201, r#"{"org_name":"Acme Corp","snapshot_id":"s1","duplicate":false}"#.into()));
+    enroll(state.path(), &url);
+    let gitdir = tempfile::tempdir().unwrap();
+    fake_git(gitdir.path());
+    let out =
+        cmd(&["scan", "--upload"], state.path()).env("PATH", path_with(gitdir.path())).output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("AgentLens summary"), "summary is shown first: {stdout}");
+    assert!(stdout.contains("Uploaded to Acme Corp."), "{stdout}");
+    let req = log.lock().unwrap()[0].clone();
+    assert_eq!((req.method.as_str(), req.path.as_str()), ("POST", "/api/v1/ingest/snapshot"));
+    assert_eq!(req.authorization.as_deref(), Some("Bearer al_enroll_abc"));
+    let snap: serde_json::Value = serde_json::from_str(&req.body).unwrap();
+    assert!(common::schema_validator().is_valid(&snap));
+    assert_eq!(snap["device"]["user_hint"], "dev@acme.test", "enrolled uploads carry the git email");
+    assert!(!req.body.contains("FakeProdPassw0rd"));
+}
+
+#[test]
+fn upload_errors_are_clear() {
+    let cases: &[(u16, &str, &str)] = &[
+        (401, r#"{"message":"revoked"}"#, "invalid or has been revoked"),
+        (
+            422,
+            r#"{"message":"unsupported schema_version 9; this server accepts 1"}"#,
+            "rejected the snapshot: unsupported schema_version 9",
+        ),
+        (413, "{}", "larger than the server accepts"),
+        (429, "{}", "too many uploads"),
+        (500, r#"{"message":"boom"}"#, "server error (500): boom"),
+    ];
+    for (status, body, expected) in cases {
+        let state = tempfile::tempdir().unwrap();
+        let (status, body) = (*status, body.to_string());
+        let (url, _) = fake_api(move |_, _| (status, body.clone()));
+        enroll(state.path(), &url);
+        let out = run(&["scan", "--upload"], state.path());
+        assert_eq!(out.status.code(), Some(1), "{status}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(expected), "{status}: {stderr}");
+    }
+    // Unreachable server.
+    let state = tempfile::tempdir().unwrap();
+    enroll(state.path(), "http://127.0.0.1:9");
+    let out = run(&["scan", "--upload"], state.path());
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("could not reach"));
 }

@@ -1,25 +1,16 @@
-[package]
-name = "agentlens"
-version = "0.1.0"
+[workspace]
+resolver = "3"
+members = ["crates/agentlens-core", "crates/agentlens"]
+
+[workspace.package]
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
-description = "Offline scanner for AI coding agent configs, MCP servers and risky settings"
-readme = "README.md"
-keywords = ["mcp", "ai", "security", "inventory", "cli"]
-categories = ["command-line-utilities", "development-tools"]
 publish = false
 
-[[bin]]
-name = "agentlens"
-path = "src/main.rs"
-
-[profile.release]
-lto = true
-codegen-units = 1
-strip = true
-
-[dependencies]
+[workspace.dependencies]
+agentlens-core = { path = "crates/agentlens-core" }
 anstream = "1.0.1"
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
@@ -38,7 +29,12 @@ time = { version = "0.3.55", features = ["formatting"] }
 toml = "1.2.3"
 uuid = { version = "1.29.3", features = ["v4"] }
 walkdir = "2.5.1"
-
-[dev-dependencies]
+# Network access lives ONLY in the `agentlens` binary crate (upload/login), never in core.
+ureq = { version = "3.5.2", default-features = false, features = ["rustls", "json"] }
 jsonschema = { version = "0.64.1", default-features = false }
 tempfile = "3.27.0"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

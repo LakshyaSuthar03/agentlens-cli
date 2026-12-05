@@ -1,0 +1,32 @@
+# cargo-deny bans for agentlens-core (scanning, rules, redaction, snapshot).
+# Run: cargo deny --manifest-path crates/agentlens-core/Cargo.toml --config crates/agentlens-core/deny.toml check bans
+# This is the primary guarantee that the scanning code cannot make network calls: no HTTP
+# client, socket, async-runtime or TLS crate may enter agentlens-core's dependency graph.
+# (Mirrored by crates/agentlens-core/tests/no_network_deps.rs, which runs without cargo-deny.)
+
+[graph]
+all-features = true
+exclude-dev = true
+
+[advisories]
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "MIT-0", "Unlicense", "MPL-2.0"]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+deny = [
+  { name = "reqwest" }, { name = "hyper" }, { name = "hyper-util" }, { name = "h2" }, { name = "h3" },
+  { name = "ureq" }, { name = "curl" }, { name = "curl-sys" }, { name = "isahc" }, { name = "surf" },
+  { name = "attohttpc" }, { name = "minreq" }, { name = "ehttp" }, { name = "tokio" }, { name = "async-std" },
+  { name = "mio" }, { name = "socket2" }, { name = "native-tls" }, { name = "openssl" }, { name = "openssl-sys" },
+  { name = "rustls" }, { name = "tokio-rustls" }, { name = "quinn" }, { name = "tungstenite" }, { name = "websocket" },
+  { name = "trust-dns-resolver" }, { name = "hickory-resolver" }, { name = "awc" }, { name = "actix-web" },
+  { name = "axum" }, { name = "tonic" }, { name = "ureq-proto" }, { name = "ring" },
+  { name = "aws-lc-rs" }, { name = "webpki-roots" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

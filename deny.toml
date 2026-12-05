@@ -1,31 +1,24 @@
-# cargo-deny configuration. `cargo deny check` runs in CI.
-# The [bans] list is the primary guarantee that the collector cannot make network calls:
-# no HTTP client, socket, async-runtime or TLS crate may enter the dependency graph.
-# (Mirrored by tests/no_network.rs, which runs without cargo-deny installed.)
+# cargo-deny configuration for the whole collector workspace: licenses, sources, advisories.
+#   cargo deny --workspace --config deny.toml check
+# The network-crate ban for the scanning code is separate, in crates/agentlens-core/deny.toml
+# (the `agentlens` binary legitimately uses ureq + rustls for login/upload).
 
 [graph]
 all-features = true
 exclude-dev = true
 
 [advisories]
-version = 2
 
 [licenses]
-version = 2
-allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "MIT-0", "Unlicense", "MPL-2.0"]
+allow = [
+  "MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC",
+  "Unicode-3.0", "Zlib", "Unlicense", "MPL-2.0", "MIT-0", "CDLA-Permissive-2.0",
+]
 
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"
-deny = [
-  { name = "reqwest" }, { name = "hyper" }, { name = "hyper-util" }, { name = "h2" }, { name = "h3" },
-  { name = "ureq" }, { name = "curl" }, { name = "curl-sys" }, { name = "isahc" }, { name = "surf" },
-  { name = "attohttpc" }, { name = "minreq" }, { name = "ehttp" }, { name = "tokio" }, { name = "async-std" },
-  { name = "mio" }, { name = "socket2" }, { name = "native-tls" }, { name = "openssl" }, { name = "openssl-sys" },
-  { name = "rustls" }, { name = "tokio-rustls" }, { name = "quinn" }, { name = "tungstenite" }, { name = "websocket" },
-  { name = "trust-dns-resolver" }, { name = "hickory-resolver" }, { name = "awc" }, { name = "actix-web" },
-  { name = "axum" }, { name = "tonic" },
-]
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"

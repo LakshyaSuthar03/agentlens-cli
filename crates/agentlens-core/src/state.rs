@@ -83,17 +83,62 @@ impl Keys {
     }
 }
 
-/// File written by `agentlens login` once the device is enrolled in an organization.
+/// Credentials written by `agentlens login`. Present = the device is enrolled in an organization.
 pub const ENROLLMENT_FILE: &str = "enrollment.json";
 
-/// Whether this device is enrolled: `<state_dir>/enrollment.json` exists with a non-empty
-/// `token`. Personal data such as the git email is only collected for enrolled devices.
+/// The device's enrollment: org token and server URL, stored with mode 0600 in the state dir.
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+pub struct Enrollment {
+    pub token: String,
+    pub server: String,
+    #[serde(default)]
+    pub org_name: Option<String>,
+    #[serde(default)]
+    pub org_id: Option<String>,
+}
+
+impl std::fmt::Debug for Enrollment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Enrollment")
+            .field("token", &"<redacted>")
+            .field("server", &self.server)
+            .field("org_name", &self.org_name)
+            .finish()
+    }
+}
+
+impl Enrollment {
+    /// The stored enrollment, if any (a file without a non-empty token doesn't count).
+    pub fn load(dir: &Path) -> Option<Enrollment> {
+        let text = std::fs::read_to_string(dir.join(ENROLLMENT_FILE)).ok()?;
+        let e: Enrollment = serde_json::from_str(&text).ok()?;
+        (!e.token.trim().is_empty()).then_some(e)
+    }
+
+    /// Write (or replace) the enrollment file with mode 0600.
+    pub fn save(&self, dir: &Path) -> anyhow::Result<()> {
+        std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+        let tmp = dir.join(format!("{ENROLLMENT_FILE}.tmp"));
+        let _ = std::fs::remove_file(&tmp);
+        write_private(&tmp, serde_json::to_string_pretty(self)?.as_bytes())?;
+        std::fs::rename(&tmp, dir.join(ENROLLMENT_FILE)).context("cannot save enrollment")?;
+        Ok(())
+    }
+
+    /// Delete the enrollment. Returns whether one existed.
+    pub fn remove(dir: &Path) -> anyhow::Result<bool> {
+        match std::fs::remove_file(dir.join(ENROLLMENT_FILE)) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e).context("cannot remove enrollment"),
+        }
+    }
+}
+
+/// Whether this device is enrolled. Personal data such as the git email is only collected for
+/// enrolled devices.
 pub fn is_enrolled(dir: &Path) -> bool {
-    std::fs::read_to_string(dir.join(ENROLLMENT_FILE))
-        .ok()
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-        .and_then(|v| v.get("token").and_then(|t| t.as_str()).map(|t| !t.trim().is_empty()))
-        .unwrap_or(false)
+    Enrollment::load(dir).is_some()
 }
 
 #[cfg(unix)]
@@ -148,12 +193,37 @@ mod tests {
     fn enrollment_requires_a_token() {
         let dir = tempfile::tempdir().unwrap();
         assert!(!is_enrolled(dir.path()));
-        std::fs::write(dir.path().join(ENROLLMENT_FILE), r#"{"token": ""}"#).unwrap();
+        std::fs::write(dir.path().join(ENROLLMENT_FILE), r#"{"token": "", "server": "x"}"#).unwrap();
         assert!(!is_enrolled(dir.path()));
         std::fs::write(dir.path().join(ENROLLMENT_FILE), "not json").unwrap();
         assert!(!is_enrolled(dir.path()));
-        std::fs::write(dir.path().join(ENROLLMENT_FILE), r#"{"token": "al_enroll_x"}"#).unwrap();
+        std::fs::write(dir.path().join(ENROLLMENT_FILE), r#"{"token": "al_enroll_x", "server": "x"}"#)
+            .unwrap();
         assert!(is_enrolled(dir.path()));
+    }
+
+    #[test]
+    fn enrollment_roundtrip_is_private_and_removable() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = Enrollment {
+            token: "al_enroll_secret".into(),
+            server: "http://localhost:4000".into(),
+            org_name: Some("Acme".into()),
+            org_id: None,
+        };
+        e.save(dir.path()).unwrap();
+        e.save(dir.path()).unwrap(); // overwriting works
+        assert_eq!(Enrollment::load(dir.path()), Some(e.clone()));
+        assert!(!format!("{e:?}").contains("al_enroll_secret"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.path().join(ENROLLMENT_FILE)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert!(Enrollment::remove(dir.path()).unwrap());
+        assert!(!Enrollment::remove(dir.path()).unwrap());
+        assert!(!is_enrolled(dir.path()));
     }
 
     #[test]
